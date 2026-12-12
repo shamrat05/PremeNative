@@ -52,6 +52,7 @@ DWORD WINAPI requestFocus(void*) {
     return 0;
 }
 void activate(const Target& app,ULONGLONG stamp) {
+    if(task::edge && !testing && !benchmark)SetTimer(host,39,310,nullptr);
     HWND previous=GetForegroundWindow();
     if(previous==app.hwnd || SetForegroundWindow(app.hwnd))return;
     LASTINPUTINFO input{sizeof input,0};
@@ -63,12 +64,21 @@ int nextState(bool minimized,bool maximized,bool up) {
     if(up)return minimized?SW_SHOWNORMAL:maximized?0:SW_MAXIMIZE;
     return minimized?0:maximized?SW_RESTORE:SW_MINIMIZE;
 }
-void step(HWND h,short delta,ULONGLONG stamp,ULONGLONG gesture,bool cycle=false) {
+// Route frame changes through the application's system command handler.
+// Custom frames can update their layout and DWM preview on the same path
+// as a caption-button click. A minimized restore must explicitly request
+// normal size even if the window was maximized before minimization.
+bool resize(HWND h,int cmd) {
+    if(cmd==SW_MAXIMIZE || cmd==SW_RESTORE)
+        return PostMessageW(h,WM_SYSCOMMAND,cmd==SW_MAXIMIZE?SC_MAXIMIZE:SC_RESTORE,0)!=FALSE;
+    return ShowWindowAsync(h,cmd)!=FALSE;
+}
+void step(HWND h,short delta,ULONGLONG stamp,ULONGLONG gesture) {
     Target app;
     auto feature=delta>0?WheelMax:WheelMin;
     if(!enabled[feature] || !app.capture(h,true) || !allowed(h,feature))return;
     static HWND previous;
-    if(!gesture && !cycle && !burst.consumed && previous!=h)burst={};
+    if(!gesture && !burst.consumed && previous!=h)burst={};
     previous=h;
     if(!burst.accept(delta,stamp,gesture))return;
     for(auto& s:slots)if(s.app.hwnd==h) {
@@ -79,11 +89,10 @@ void step(HWND h,short delta,ULONGLONG stamp,ULONGLONG gesture,bool cycle=false)
     int cmd=nextState(minimized,IsZoomed(h),up);
     LONG_PTR style=GetWindowLongPtrW(h,GWL_STYLE);
     if(cmd==SW_MINIMIZE && !(style&WS_MINIMIZEBOX))return;
-    // Cycling keeps the chosen window's current size. A maximized window
-    // still needs activation, even when there is no size change to request.
-    if(cmd==SW_MAXIMIZE && (cycle || !(style&WS_MAXIMIZEBOX)))cmd=0;
+    // An already maximized background window still needs activation.
+    if(cmd==SW_MAXIMIZE && !(style&WS_MAXIMIZEBOX))cmd=0;
     if(up && !cmd && GetForegroundWindow()!=h)cmd=SW_SHOW;
-    if(cmd && !ShowWindowAsync(h,cmd)) {
+    if(cmd && !resize(h,cmd)) {
         diagnostic("window scroll",GetLastError());
         return;
     }
@@ -279,24 +288,76 @@ void enqueue(Request r) {
     current=r;
     if(!QueueUserWorkItem(lookup,host,WT_EXECUTEDEFAULT))InterlockedExchange(&busy,0);
 }
-// Enumeration order is Z order and changes on activation. Walk a stable
-// handle order from the active member, wrapping once. The first gesture
-// from a different app selects the group's most recently used member.
-HWND select(const Result& list,HWND active,bool up) {
-    HWND first=nullptr,lowest=nullptr,next=nullptr;
-    bool member=false;
-    for(unsigned i=0;i<list.count;++i) {
-        auto& item=list.items[i];
+// Keep the initial Z order while a group is being traversed. A pair
+// contributes two restore steps followed by two maximize steps. The
+// cursor marks the boundary between completed and pending actions.
+struct Sequence {
+    Window members[64]{};
+    unsigned count{},cursor{};
+    bool same(const Result& list) const {
+        if(count!=list.count)return false;
+        for(unsigned i=0;i<count;++i) {
+            bool found=false;
+            for(unsigned j=0;j<count;++j) {
+                auto& a=members[i];
+                auto& b=list.items[j];
+                if(a.hwnd==b.hwnd && a.pid==b.pid && a.thread==b.thread){found=true;break;}
+            }
+            if(!found)return false;
+        }
+        return true;
+    }
+    void reset(const Result& list,bool up) {
+        count=list.count;
+        cursor=up?0:count*2;
+        for(unsigned i=0;i<count;++i)members[i]=list.items[i];
+    }
+    unsigned index(unsigned step) const {
+        unsigned base=step/4*2;
+        return base+((base+1<count)?step%2:0);
+    }
+    bool large(unsigned step) const {
+        return step%4>=(step/4*2+1<count?2u:1u);
+    }
+} sequence;
+
+void groupStep(const Result& list,const Request& r) {
+    bool up=r.delta>0;
+    auto feature=up?WheelMax:WheelMin;
+    if(!enabled[feature] || !burst.accept(r.delta,r.stamp,r.gesture))return;
+    bool allMinimized=up;
+    for(unsigned i=0;allMinimized && i<list.count;++i)allMinimized=IsIconic(list.items[i].hwnd);
+    if(allMinimized || !sequence.same(list))sequence.reset(list,up);
+    unsigned limit=sequence.count*2;
+    if(up && sequence.cursor==limit)sequence.cursor=0;
+    if(!up && !sequence.cursor)sequence.cursor=limit;
+    while(up?sequence.cursor<limit:sequence.cursor>0) {
+        unsigned stage=up?sequence.cursor:sequence.cursor-1;
+        auto item=sequence.members[sequence.index(stage)];
         HWND h=item.hwnd;
         DWORD pid=0;
+        Target app;
+        bool large=sequence.large(stage);
+        if(up)++sequence.cursor;else --sequence.cursor;
         if(GetWindowThreadProcessId(h,&pid)!=item.thread || pid!=item.pid ||
-            !allowed(h,up?WheelMax:WheelMin) || (!up && IsIconic(h)))continue;
-        if(!first)first=h;
-        if(h==active)member=true;
-        if(!lowest || ULONG_PTR(h)<ULONG_PTR(lowest))lowest=h;
-        if(ULONG_PTR(h)>ULONG_PTR(active) && (!next || ULONG_PTR(h)<ULONG_PTR(next)))next=h;
+           !app.capture(h,true) || !allowed(h,feature))continue;
+        for(auto& slot:slots)if(slot.app.hwnd==h) {
+            if(up)restore(slot);
+            return;
+        }
+        auto style=GetWindowLongPtrW(h,GWL_STYLE);
+        if(large && !(style&WS_MAXIMIZEBOX))continue;
+        if(!up && (IsIconic(h) || (large?!IsZoomed(h):!(style&WS_MINIMIZEBOX))))continue;
+        int cmd=up?(large?SW_MAXIMIZE:SW_SHOWNORMAL):(large?SW_RESTORE:SW_MINIMIZE);
+        if(up && !large && !IsIconic(h))cmd=IsZoomed(h)?SW_RESTORE:SW_SHOW;
+        if(!resize(h,cmd)) {
+            diagnostic("group scroll",GetLastError());
+            sequence.cursor=up?stage:stage+1;
+            return;
+        }
+        if(up || large)activate(app,r.stamp);
+        return;
     }
-    return !member?first:!up?active:next?next:lowest;
 }
 void complete() {
     if(InterlockedCompareExchange(&busy,0,2)!=2)return;
@@ -311,8 +372,13 @@ void complete() {
            ((hit.empty && (hit.frame || WindowFromPoint(cursor)==r.bar)) || notificationArea(r.bar,cursor)) &&
            allowed(r.bar,Volume))adjustVolume(r.delta);
         else if(hit.count) {
-            auto h=select(hit,GetForegroundWindow(),r.delta>0);
-            if(h)step(h,r.delta,r.stamp,r.gesture,hit.count>1);
+            if(hit.count>1)groupStep(hit,r);
+            else {
+                auto item=hit.items[0];
+                DWORD pid=0;
+                if(GetWindowThreadProcessId(item.hwnd,&pid)==item.thread && pid==item.pid)
+                    step(item.hwnd,r.delta,r.stamp,r.gesture);
+            }
         }
     }
     if(pending.bar) {

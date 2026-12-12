@@ -66,9 +66,12 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
         pump(180);
         if(desk::page!=i || !capture(desk::window,images[i])) return 10+i;
     }
-    desk::command(6);
+    SendDlgItemMessageW(desk::window,13,BM_CLICK,0,0);
+    pump(180);
+    if(desk::page!=4 || !capture(desk::window,L"screens/taskbar.png"))return 71;
+    desk::command(3);
     if(pad::enabled)return 46;
-    desk::command(6);
+    desk::command(3);
     if(!pad::enabled)return 47;
     desk::command(-89);
     for(int i=0;i<100;++i) {

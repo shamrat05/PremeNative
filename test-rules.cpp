@@ -4,6 +4,18 @@
 #undef wWinMain
 int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
  testing=true;
+ task::Rates rates{};
+ task::Counter a[]={{1,5000000000ULL,30},{2,100,40}};
+ task::Counter newer[]={{2,500100,500040},{1,5001500000ULL,500030}};
+ rates.sample(a,2,1000);
+ rates.sample(newer,2,2000);
+ if(rates.down!=2.0 || rates.up!=1.0)return 45;
+ rates.sample(a,2,3000);
+ if(rates.down || rates.up)return 46;
+ rates.sample(newer,2,9300);
+ if(rates.down || rates.up)return 47;
+ task::readRates();
+ if(task::rates.count>64)return 48;
  if(scroll::nextState(true,false,true)!=SW_SHOWNORMAL || scroll::nextState(false,false,true)!=SW_MAXIMIZE ||
     scroll::nextState(false,true,false)!=SW_RESTORE || scroll::nextState(false,false,false)!=SW_MINIMIZE ||
     scroll::nextState(true,false,false) || scroll::nextState(false,true,true))return 30;
@@ -90,14 +102,23 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
     if(!members[i] || !invisibleTestWindow(members[i]))return 36;
  }
  for(auto member:members)group.items[group.count++]={member,GetCurrentProcessId(),GetCurrentThreadId()};
- HWND first=scroll::select(group,nullptr,true);
- HWND second=scroll::select(group,first,true);
- HWND third=scroll::select(group,second,true);
- if(first!=h || first==second || first==third || second==third ||
-    scroll::select(group,third,true)!=first || scroll::select(group,third,false)!=third)return 37;
- DestroyWindow(second);
- if(scroll::select(group,first,true)!=third)return 38;
- DestroyWindow(third);
+ scroll::Sequence order{};
+ order.reset(group,true);
+ unsigned expected[]={0,1,0,1,2,2};
+ for(unsigned k=0;k<6;++k)
+    if(order.index(k)!=expected[k] || order.large(k)!=(k==2 || k==3 || k==5))return 37;
+ auto tmp=group.items[0];group.items[0]=group.items[2];group.items[2]=tmp;
+ if(!order.same(group))return 38;
+ --group.count;
+ if(order.same(group))return 44;
+ for(int i=0;i<60;++i) {
+    pin(members[i%3]);
+    for(int j=0;j<3;++j)
+        if(bool(GetWindowLongPtrW(members[j],GWL_EXSTYLE)&WS_EX_TOPMOST)!=(j==i%3))return 43;
+ }
+ pin(members[2]);
+ DestroyWindow(members[1]);
+ DestroyWindow(members[2]);
  // Pinning does not require a caption, a minimize button or resize edges.
  HWND plain=CreateWindowExW(WS_EX_LAYERED,L"STATIC",L"",WS_POPUP,0,0,180,110,
     nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);

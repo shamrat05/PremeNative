@@ -1,7 +1,11 @@
 #include <initializer_list>
 #define _UNICODE
 #define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
 #include <windows.h>
+#include <ws2tcpip.h>
+#include <iphlpapi.h>
+#include <netioapi.h>
 #include <shellapi.h>
 #include <winver.h>
 extern "C" {
@@ -622,8 +626,26 @@ DWORD WINAPI elevatedPin(void*) {
 }
 int pinChecks;
 HWND pendingPinTip;
+// All pin transitions, including administrator completions, run on the host thread.
+namespace guard {extern bool active;}
+Target managedPin,queuedPin;
+bool queuedTray;
+void pin(HWND h,bool fromTray=false);
+void startPin(Target app,bool desired,bool fromTray);
+void finishPin(Target app,bool desired,bool ok) {
+    if(ok && desired)managedPin=app;
+    if(ok && !desired && app.hwnd==managedPin.hwnd)managedPin={};
+    auto next=queuedPin;
+    queuedPin={};
+    if(ok && next.valid() && !paused && !guard::active && allowed(next.hwnd,Pin) &&
+       !(GetWindowLongPtrW(next.hwnd,GWL_EXSTYLE)&WS_EX_TOPMOST))
+        pin(next.hwnd,queuedTray);
+}
 void verifyPin() {
-    if (pinTarget.valid() && IsWindowVisible(pinTarget.hwnd) && !IsIconic(pinTarget.hwnd)) {
+    auto app=pinTarget;
+    bool desired=pinDesired;
+    bool ok=false;
+    if (pinTarget.valid()) {
         bool changed=bool(GetWindowLongPtrW(pinTarget.hwnd,GWL_EXSTYLE)&WS_EX_TOPMOST)==pinDesired;
         // A custom title bar may defer asynchronous positioning during
         // its move loop. Show progress, then confirm the observed style.
@@ -632,10 +654,15 @@ void verifyPin() {
                 statusTip(pinDesired?L"Pinning…":L"Unpinning…");
                 pendingPinTip=feedback;
             }
-            if (pinChecks==5) requestPin(pinTarget.hwnd,pinDesired);
+
+            if(pinChecks==5 && pinTarget.valid())requestPin(pinTarget.hwnd,pinDesired);
             if (testing || SetTimer(host,6,50,nullptr)) return;
         }
-        if (!testing) {
+        // Cancel a delayed promotion in the same target queue. A hung
+        // owner can resume after the verification deadline.
+        if(!changed && desired && app.valid())requestPin(app.hwnd,false);
+        ok=changed;
+        if (!testing && !(changed && queuedPin.valid())) {
             auto label=!changed?L"Pin unavailable":pinDesired?L"Always on top":L"Unpinned";
             if (feedback && feedback==pendingPinTip) {
                 SetWindowTextW(feedback,label);
@@ -646,31 +673,65 @@ void verifyPin() {
     } else if (pendingPinTip && pendingPinTip==feedback) dismissTip();
     pendingPinTip=nullptr;
     pinTarget={};
+    finishPin(app,desired,ok || (!desired && !app.valid()));
 }
-void pin(HWND h,bool fromTray=false) {
+void pin(HWND h,bool fromTray) {
     Target app;
-    if (!app.capture(h,false,true) || !allowed(h,Pin)) return;
-    if (!testing) KillTimer(host,6);
-    pinDesired=!(GetWindowLongPtrW(h,GWL_EXSTYLE)&WS_EX_TOPMOST);
+    if (!app.capture(h,false,true) || !allowed(h,Pin))return;
+    if(pinTarget.hwnd && !pinTarget.valid()) {
+        KillTimer(host,6);
+        pinTarget={};
+        queuedPin={};
+        if(pendingPinTip && feedback==pendingPinTip)dismissTip();
+        pendingPinTip=nullptr;
+    }
+    if(InterlockedCompareExchange(&pinBusy,0,0) || pinTarget.valid()) {
+        if(!testing && (!pinTarget.valid() || pinTarget.hwnd!=h) &&
+           !(GetWindowLongPtrW(h,GWL_EXSTYLE)&WS_EX_TOPMOST)) {
+            queuedPin=app;
+            queuedTray=fromTray;
+        }
+        return;
+    }
+    bool desired=!(GetWindowLongPtrW(h,GWL_EXSTYLE)&WS_EX_TOPMOST);
+    if(desired && managedPin.valid() && managedPin.hwnd!=h &&
+       (GetWindowLongPtrW(managedPin.hwnd,GWL_EXSTYLE)&WS_EX_TOPMOST)) {
+        queuedPin=app;
+        queuedTray=fromTray;
+        startPin(managedPin,false,fromTray);
+    } else startPin(app,desired,fromTray);
+}
+void startPin(Target app,bool desired,bool fromTray) {
+    HWND h=app.hwnd;
+    pinDesired=desired;
     pinTarget=app;
     pinChecks=0;
     pendingPinTip=nullptr;
     SetLastError(0);
-    if (!requestPin(h,pinDesired) && GetLastError()==ERROR_ACCESS_DENIED && !testing) {
+    if (!requestPin(h,pinDesired)) {
+        DWORD error=GetLastError();
+        if(testing || error!=ERROR_ACCESS_DENIED) {
+            pinTarget={};
+            queuedPin={};
+            if(!testing)statusTip(L"Pin unavailable");
+            return;
+        }
         pinTarget={};
         if (!fromTray || IsUserAnAdmin()) {
+            queuedPin={};
             statusTip(fromTray?L"Pin unavailable":L"Use Preme’s tray menu to pin");
             return;
         }
         if (InterlockedCompareExchange(&pinBusy,1,0))return;
         pinJob={app,pinDesired,host};
         if(!QueueUserWorkItem(elevatedPin,nullptr,WT_EXECUTEDEFAULT)) {
+            queuedPin={};
             InterlockedExchange(&pinBusy,0);
             statusTip(L"Pin unavailable");
         }
         return;
     }
-    if (!testing && !SetTimer(host,6,25,nullptr)) {pinTarget={};statusTip(L"Check window state");}
+    if(testing || !SetTimer(host,6,25,nullptr))verifyPin();
 }
 
 void tile(HWND h,int pos) {
@@ -873,7 +934,10 @@ LRESULT CALLBACK panelProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
     return DefWindowProcW(h,msg,w,l);
 }
 
+namespace task {void hide();void refresh();}
 #include "guard.h"
+void exeName(HWND,wchar_t*);
+#include "taskbar.h"
 int caption(HWND,POINT);
 void mouseAction(POINT,USHORT,short,ULONGLONG gesture=0);
 #include "touchpad.h"
@@ -1019,6 +1083,7 @@ LRESULT CALLBACK mouseButton(int code,WPARAM msg,LPARAM l) {
         }
         return CallNextHookEx(nullptr,code,msg,l);
     }
+    if(code==HC_ACTION && msg==WM_MOUSEMOVE)task::movement(reinterpret_cast<MSLLHOOKSTRUCT*>(l)->pt);
     if (code==HC_ACTION && msg==WM_MOUSEMOVE && hasCorners && !paused && !inMenu && !legacy && !cornerWatching) {
         cornerWatching=true;
         SetTimer(host,11,45,nullptr);
@@ -1208,11 +1273,11 @@ void desk::editRulesAction(int id) {
     if(id==5) pauseGestures();
 }
 
-struct MenuRow { wchar_t text[128]; bool nested,checked; };
+struct MenuRow { wchar_t text[128]; bool nested,checked; UINT id{}; };
 MenuRow rows[48];
 int rowCount;
 HBRUSH menuColor;
-HFONT menuFont;
+HFONT menuFont,menuIcons;
 int menuDpi=96;
 int units(int n) { return MulDiv(n,menuDpi,96); }
 
@@ -1225,11 +1290,12 @@ void styleMenu(HMENU m) {
     for (int i=0;i<GetMenuItemCount(m) && rowCount<48;++i) {
         MENUITEMINFOW item{};
         item.cbSize=sizeof item;
-        item.fMask=MIIM_FTYPE|MIIM_STATE|MIIM_SUBMENU;
+        item.fMask=MIIM_FTYPE|MIIM_STATE|MIIM_SUBMENU|MIIM_ID;
         if (!GetMenuItemInfoW(m,i,TRUE,&item)) continue;
         auto& row=rows[rowCount++];
         row.text[0]=0;
         GetMenuStringW(m,i,row.text,128,MF_BYPOSITION);
+        row.id=item.wID;
         row.nested=item.hSubMenu!=nullptr;
         row.checked=(item.fState&MFS_CHECKED)!=0;
         if (row.nested) styleMenu(item.hSubMenu);
@@ -1252,14 +1318,29 @@ void paintRow(DRAWITEMSTRUCT& d) {
     constexpr UINT flags=DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX;
     r.left+=units(10);
     r.right-=units(17);
-    if (row.checked) DrawTextW(d.hDC,L"✓",1,&r,flags);
-    if (row.nested) DrawTextW(d.hDC,L"›",1,&r,flags|DT_RIGHT);
+    if(!*row.text) {
+        r.top+=units(4);r.bottom=r.top+1;
+        SetDCBrushColor(d.hDC,RGB(53,58,78));
+        FillRect(d.hDC,&r,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+        RestoreDC(d.hDC,save);return;
+    }
+    if(menuIcons) {
+        wchar_t icon=row.checked?L'\ue73e':row.id==9?L'\ue713':row.id==8?L'\ue718':
+            row.id==45?L'\ue7f4':row.id==46?L'\ue708':row.id==5?L'\ue73f':
+            row.id==6?L'\ue769':row.id==7?L'\ue7e8':row.id==47?L'\ue839':
+            row.nested?L'\ue737':row.id<5?L'\ue740':0;
+        SelectObject(d.hDC,menuIcons);
+        if(icon)DrawTextW(d.hDC,&icon,1,&r,flags);
+        SelectObject(d.hDC,menuFont);
+    }
+    // Windows paints the submenu arrow after WM_DRAWITEM.
     r.left+=units(20);
     int n=0;
     while (row.text[n] && row.text[n]!=L'\t') ++n;
     if (row.text[n]) DrawTextW(d.hDC,row.text+n+1,-1,&r,flags|DT_RIGHT);
     SetTextColor(d.hDC,(d.itemState&ODS_DISABLED)?RGB(138,155,170):RGB(208,222,231));
-    DrawTextW(d.hDC,row.text,n,&r,flags);
+    if(row.text[n])r.right-=units(92);
+    DrawTextW(d.hDC,row.text,n,&r,flags|DT_END_ELLIPSIS);
     RestoreDC(d.hDC,save);
 }
 
@@ -1271,21 +1352,22 @@ void menu(HWND target) {
     Target pinApp=pinCandidate(target);
     bool canPin=pinApp.valid() && allowed(pinApp.hwnd,Pin);
     HMENU m = CreatePopupMenu();
-    AppendMenuW(m,MF_GRAYED,0,L"Preme Native    /    Park or restore");
+    AppendMenuW(m,MF_STRING,9,L"Preme Native settings");
+    HMENU corners=CreatePopupMenu();
     AppendMenuW(m,MF_SEPARATOR,0,nullptr);
     for (int i=0;i<4;++i) {
         wchar_t label[128];
         bool used = occupied(slots[i]);
-        swprintf_s(label,L"%s   ·   %s\t%s%d",names[i],used?L"Restore":L"Park active window",
+        swprintf_s(label,L"%s   ·   %s\t%s%d",names[i],used?L"Restore":L"Park",
             shortcuts[i+1]?L"Ctrl+Alt+":L"Slot ",i+1);
-        AppendMenuW(m,MF_STRING,1+i,label);
+        AppendMenuW(corners,MF_STRING,1+i,label);
     }
-    AppendMenuW(m,MF_SEPARATOR,0,nullptr);
+    AppendMenuW(m,MF_POPUP,reinterpret_cast<UINT_PTR>(corners),L"Park or restore");
     AppendMenuW(m,MF_STRING,5,shortcuts[0]?L"Restore all\tCtrl+Alt+0":L"Restore all");
     wchar_t label[96]=L"Always on top", name[MAX_PATH]{};
     if (canPin) {
         exeName(pinApp.hwnd,name);
-        if (lstrlenW(name)>29) lstrcpyW(name+28,L"…");
+        if (lstrlenW(name)>24) lstrcpyW(name+23,L"…");
         swprintf_s(label,L"%s   ·   %s",GetWindowLongPtrW(pinApp.hwnd,GWL_EXSTYLE)&WS_EX_TOPMOST?
             L"Unpin":L"Pin",*name?name:L"active window");
     }
@@ -1296,16 +1378,20 @@ void menu(HWND target) {
     AppendMenuW(m,MF_POPUP|(foreground.valid()?0:MF_GRAYED),reinterpret_cast<UINT_PTR>(positions),L"Position window");
     HMENU settings=CreatePopupMenu();
     for (int i=0;i<Count;++i) AppendMenuW(settings,enabled[i]?MF_CHECKED:MF_STRING,10+i,features[i].label);
-    AppendMenuW(m,MF_POPUP,reinterpret_cast<UINT_PTR>(settings),L"Gestures");
+
     HMENU motion=CreatePopupMenu();
     const wchar_t* speeds[]={L"Quick   ·   240 ms",L"Smooth   ·   360 ms",L"Gentle   ·   480 ms"};
     for (int i=0;i<3;++i) AppendMenuW(m,slideMs==240+i*120?MF_CHECKED:MF_STRING,40+i,speeds[i]);
-    AppendMenuW(m,MF_POPUP,reinterpret_cast<UINT_PTR>(motion),L"Slide speed");
-    AppendMenuW(m,MF_STRING,9,L"Open settings…");
+    AppendMenuW(settings,MF_SEPARATOR,0,nullptr);
+    AppendMenuW(settings,MF_POPUP,reinterpret_cast<UINT_PTR>(motion),L"Slide speed");
+    AppendMenuW(settings,MF_STRING,43,L"Edit shortcuts and app rules…");
+    AppendMenuW(settings,MF_STRING,44,L"Reload rules");
+    AppendMenuW(m,MF_SEPARATOR,0,nullptr);
     AppendMenuW(m,guard::enabled?MF_CHECKED:MF_STRING,45,L"ScreenGuard\tCtrl+Space");
     AppendMenuW(m,MF_STRING,46,L"Black out now");
-    AppendMenuW(m,MF_STRING,43,L"Edit shortcuts and app rules…");
-    AppendMenuW(m,MF_STRING,44,L"Reload rules");
+    AppendMenuW(m,task::meter?MF_CHECKED:MF_STRING,47,L"Network speed");
+    AppendMenuW(m,MF_SEPARATOR,0,nullptr);
+    AppendMenuW(m,MF_POPUP,reinterpret_cast<UINT_PTR>(settings),L"Gestures and rules");
     AppendMenuW(m,paused?MF_CHECKED:MF_STRING,6,L"Pause gestures");
     AppendMenuW(m,MF_STRING,7,L"Restore all and exit");
     POINT p{};
@@ -1314,11 +1400,13 @@ void menu(HWND target) {
     menuDpi=GetDpiForWindow(host);
     menuColor=CreateSolidBrush(RGB(25,28,39));
     menuFont=CreateFontW(-units(15),0,0,0,FW_MEDIUM,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
+    menuIcons=CreateFontW(-units(16),0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe Fluent Icons");
     styleMenu(m);
     SetForegroundWindow(host);
     int id = TrackPopupMenu(m,TPM_RETURNCMD|TPM_RIGHTBUTTON|TPM_NOANIMATION,p.x,p.y,0,host,nullptr);
     DestroyMenu(m);
     DeleteObject(menuFont);
+    DeleteObject(menuIcons);menuIcons=nullptr;
     DeleteObject(menuColor);
     inMenu=false;
     PostMessageW(host,WM_NULL,0,0);
@@ -1334,6 +1422,7 @@ void menu(HWND target) {
     if (id == 9) ::settings();
     if (id == 45) {guard::toggleShield();return;}
     if (id == 46) guard::begin();
+    if (id == 47) {guard::put(L"TrafficMeter",task::meter=!task::meter);task::setup();}
     if (id == 43) editRules();
     if (id == 44) loadRules();
     if (id>=40 && id<=42) {
@@ -1349,16 +1438,21 @@ void menu(HWND target) {
 }
 
 LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
-    if (taskbarCreated && msg == taskbarCreated) { addTray(); return 0; }
+    if (taskbarCreated && msg == taskbarCreated) { addTray();task::setup(); return 0; }
     switch (msg) {
     case pinDone:
-        if(InterlockedCompareExchange(&pinBusy,0,2)==2 && !guard::active) {
+        if(InterlockedCompareExchange(&pinBusy,0,2)==2) {
             bool ok=!w && pinJob.app.valid() &&
                 bool(GetWindowLongPtrW(pinJob.app.hwnd,GWL_EXSTYLE)&WS_EX_TOPMOST)==pinJob.desired;
             if(!ok && w!=ERROR_CANCELLED)diagnostic("pin elevated window",DWORD(w));
-            statusTip(ok?(pinJob.desired?L"Always on top":L"Unpinned"):
+            if(!guard::active && !(ok && queuedPin.valid()))statusTip(ok?(pinJob.desired?L"Always on top":L"Unpinned"):
                 w==ERROR_CANCELLED?L"Pin cancelled":L"Pin unavailable");
+            finishPin(pinJob.app,pinJob.desired,ok);
         }
+        return 0;
+    case task::found:task::show();return 0;
+    case task::update:
+        if(!SetTimer(host,38,70,nullptr))task::edgePending=false;
         return 0;
     case scroll::ready: scroll::complete();return 0;
     case WM_APP+13: syncTray();return 0;
@@ -1369,8 +1463,8 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
     case WM_MEASUREITEM: {
         auto item=reinterpret_cast<MEASUREITEMSTRUCT*>(l);
         if (item->CtlType!=ODT_MENU || !item->itemData) break;
-        item->itemWidth=units(365);
-        item->itemHeight=units(reinterpret_cast<MenuRow*>(item->itemData)->text[0]?34:6);
+        item->itemWidth=units(reinterpret_cast<MenuRow*>(item->itemData)->id>=10 && reinterpret_cast<MenuRow*>(item->itemData)->id<20?345:275);
+        item->itemHeight=units(reinterpret_cast<MenuRow*>(item->itemData)->text[0]?36:9);
         return TRUE;
     }
     case WM_DRAWITEM: {
@@ -1380,6 +1474,10 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         return TRUE;
     }
     case WM_TIMER:
+        if(w==36){task::sample();return 0;}
+        if(w==37){KillTimer(host,37);task::refresh();return 0;}
+        if(w==38){task::reveal();return 0;}
+        if(w==39){KillTimer(host,39);task::clearEdge(true);return 0;}
         if (w==15) {
             KillTimer(host,15);
             POINT pt{};
@@ -1400,7 +1498,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         if (w==11) {hotCorner();return 0;}
         if (w==12) { sendPending(); return 0; }
         if (w==6) { KillTimer(host,6); verifyPin(); return 0; }
-        if (w==4) { addTray(); return 0; }
+        if (w==4) { addTray();task::setup(); return 0; }
         if (w==5 && !legacyRunning()) {
             KillTimer(host,5);
             legacy=false;
@@ -1479,9 +1577,11 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         return 0;
     case WM_SETTINGCHANGE:
         motionPreference();
+        if(!benchmark && !testing)task::setup();
         if (w!=SPI_SETWORKAREA) break;
         [[fallthrough]];
     case WM_DISPLAYCHANGE:
+        if(msg==WM_DISPLAYCHANGE)task::setup();
         for (auto& s:slots) releaseSlot(s);
         if(guard::active)guard::resize();
         return 0;
@@ -1522,6 +1622,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         return 0;
     case WM_DESTROY:
         if (h==host) {
+            task::stop();
             guard::clear();
             if(desk::window) DestroyWindow(desk::window);
             dismissTip();
@@ -1625,7 +1726,7 @@ int selfTest(HINSTANCE inst) {
             for (int j=0;j<2;++j) {
                 bool expected=j?before:!before;
                 pin(h);
-                if (!pinTarget.valid() || pinDesired!=expected) return 87;
+                if (pinDesired!=expected) return 87;
                 auto limit=GetTickCount64()+400;
                 do {
                     DwmFlush();
@@ -1784,7 +1885,10 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int) {
     tray.hIcon=static_cast<HICON>(LoadImageW(inst,MAKEINTRESOURCEW(1),IMAGE_ICON,
         GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),0));
     if(!tray.hIcon)tray.hIcon=makeIcon();
-    if (!benchmark) {diagnostic("startup");addTray();guard::startup();pad::startup();queueTray();}
+    if (!benchmark) {diagnostic("startup");addTray();guard::startup();pad::startup();queueTray();
+        task::meter=guard::get(L"TrafficMeter",0)!=0;
+        task::edge=guard::get(L"TaskbarEdge",1)!=0;
+        task::setup();}
     if (legacy) SetTimer(host,5,10000,nullptr);
     bool missing = false;
     for (int i=0;!benchmark && i<=4;++i) {

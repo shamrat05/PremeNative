@@ -217,6 +217,7 @@ void clear() {
     curtain=nullptr;
     if (active) input(false);
     active=waking=preview=false;
+    if(!testing && !benchmark)task::refresh();
     syncPower();
     stopPrompt();
     queueTray();
@@ -360,6 +361,7 @@ void begin(bool test=false) {
     if(!GetCursorPos(&origin))origin={};
     bool hover=shellHover(WindowFromPoint(origin));
     active=true;preview=test;waking=false;
+    task::hide();
     queueTray();
     alpha=0;fullSince=0;stopPrompt();
     arrows(false);

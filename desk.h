@@ -12,13 +12,14 @@ double position(const SwitchMotion& state,ULONGLONG now) {
 }
 HBRUSH background;
 bool automatic;
-const wchar_t* sections[]={L"Windows",L"ScreenGuard",L"General"};
-const wchar_t* gestures[]={L"Park in a corner",L"Hold the title bar or Preme icon for Always on top",L"Middle-click to close",L"Drag Maximize to arrange",L"Scroll down to restore or minimize",L"Scroll up to restore or maximize",L"Volume on taskbar gaps and the notification area",L"Right-click Close for actions",L"Move to taskbar menu",L"Double Escape to close"};
+const wchar_t* sections[]={L"Windows",L"ScreenGuard",L"General",L"Taskbar"};
+const wchar_t* gestures[]={L"Park in a corner",L"Hold to keep one window on top",L"Middle-click to close",L"Drag the Maximize button to arrange",L"Scroll down to restore or minimize",L"Scroll up to restore or maximize",L"Volume on taskbar gaps and the notification area",L"Right-click Close for actions",L"Move pointer to the taskbar menu",L"Double Escape to close"};
 const wchar_t* settingsRows[][8]={
     {},
     {L"ScreenGuard",L"Idle delay",L"Preview blackout",L"Black out now",L"Show tips during blackout",L"Confirm when I return",L"Show shortcut at sign-in",L"Wake and quiet hours"},
-    {L"Start at sign-in",L"Slide speed",L"Edit shortcuts and app rules",L"Reload saved rules",L"Return all windows",L"Pause gestures",L"Two-finger scroll gestures"},
-    {L"Wake on touchpad or mouse movement",L"Quiet hours",L"Start",L"End",L"Keep PC awake on AC and battery",L"Open MyASUS",L"Back to ScreenGuard"}
+    {L"Start at sign-in",L"Slide speed",L"Edit shortcuts and app rules",L"Reload saved rules",L"Return all windows",L"Pause gestures"},
+    {L"Wake on touchpad or mouse movement",L"Quiet hours",L"Start",L"End",L"Keep PC awake on AC and battery",L"Open MyASUS",L"Back to ScreenGuard"},
+    {L"Show network speed in MB/s",L"Reveal auto-hidden taskbar at bottom edge",L"Volume over gaps and notification icons",L"Two-finger scrolling",L"Scroll up to restore or maximize",L"Scroll down to restore or minimize"}
 };
 bool shortcut(bool write=false) {
     wchar_t folder[MAX_PATH]{},file[MAX_PATH]{},exe[MAX_PATH]{},dest[MAX_PATH]{};
@@ -76,11 +77,18 @@ void build() {
         CreateWindowExW(0,L"BUTTON",label,WS_VISIBLE|WS_CHILD|WS_TABSTOP|BS_OWNERDRAW,px(x),px(y),px(width),px(height),
             window,reinterpret_cast<HMENU>(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);
     };
-    for(int i=0;i<3;++i) if (!GetDlgItem(window,10+i)) button(10+i,sections[i],24+i*166,78,162,38);
-    for(int i=0;i<(page==0?10:page==1?8:7);++i) {
-        int y=page?196+(page==1?42:47)*i:174+36*i;
+    constexpr int order[]={0,3,1,2};
+    for(int col=0;col<4;++col) {
+        int i=order[col];
+        if(!GetDlgItem(window,10+i))button(10+i,sections[i],24+col*124,78,121,38);
+    }
+    int row=0;
+    for(int i=0;i<(page==0?10:page==1?8:page==3?7:6);++i) {
+        if(page==0 && i>=4 && i<=6)continue;
+        int y=196+(page==1?42:47)*row++;
+        if((page==4 && i>=3) || (page==2 && i>=2))y+=32;
         bool delay=page==1 && i==1;
-        button(100+i,page?settingsRows[page][i]:gestures[i],24,y,delay?394:494,page==1?38:page?43:34);
+        button(100+i,page?settingsRows[page][i]:gestures[i],24,y,delay?394:494,page==1?38:43);
         if(delay) {
             button(110,L"−",422,y,46,38);
             button(111,L"+",472,y,46,38);
@@ -101,7 +109,7 @@ void draw(DRAWITEMSTRUCT& d) {
     wchar_t label[96]{},hint[64]{};
     GetWindowTextW(d.hwndItem,label,96);
     int i=int(d.CtlID)-100;
-    bool tab=i<0,selected=tab && int(d.CtlID)==10+(page==3?1:page);
+    bool tab=i<0,selected=tab && int(d.CtlID)==10+(page==3?1:page==4?3:page);
     bool down=d.itemState&ODS_SELECTED;
     box(dc,r,down?RGB(55,62,95):selected?blue:tab?RGB(25,28,39):card,12);
     if (tab || i>=10) text(dc,bold,selected?RGB(255,255,255):i>=10?accent:muted,r,label,DT_CENTER);
@@ -118,6 +126,9 @@ void draw(DRAWITEMSTRUCT& d) {
                 if (i==1) {wchar_t v[48];guard::delayText(v);lstrcpyW(hint,v);}
                 else lstrcpyW(hint,i==2?L"Returns in 5 sec":i==7?L"›":L"Tap or click to return");
             }
+        } else if(page==4) {
+            bool values[]={task::meter,task::edge,enabled[Volume],pad::enabled,enabled[WheelMax],enabled[WheelMin]};
+            on=values[i];
         } else if (page==3) {
             if (i==0) on=guard::motion;
             else if (i==1) on=guard::night;
@@ -130,7 +141,6 @@ void draw(DRAWITEMSTRUCT& d) {
         } else {
             if (!i) on=automatic;
             else if (i==5) on=paused;
-            else if (i==6) on=pad::enabled;
             else {
                 slider=false;
                 lstrcpyW(hint,i==1?(slideMs==240?L"Quick   ·   240 ms":slideMs==360?L"Smooth   ·   360 ms":L"Gentle   ·   480 ms"):
@@ -139,7 +149,7 @@ void draw(DRAWITEMSTRUCT& d) {
         }
         static const wchar_t* icons[]={L"\ue740\ue718\ue8bb\ue7f4\ue74b\ue74a\ue767\ue712\ue7c9\ue765",
             L"\ue7f4\ue823\ue768\ue708\ue946\ue73e\ue753\ue708",
-            L"\ue7e8\ue916\ue70f\ue72c\ue73f\ue769\ue7c9",L"\ue7c9\ue708\ue823\ue823\ue945\ue8a7\ue72b"};
+            L"\ue7e8\ue916\ue70f\ue72c\ue73f\ue769\ue7c9",L"\ue7c9\ue708\ue823\ue823\ue945\ue8a7\ue72b",L"\ue839\ue70e\ue767\ue7c9\ue74a\ue74b"};
         wchar_t glyph[]={icons[page][i],0};
         text(dc,symbol,accent,{px(11),0,px(37),r.bottom},glyph,DT_CENTER);
         r.left+=px(46);r.right-=px(15);
@@ -170,8 +180,17 @@ void draw(DRAWITEMSTRUCT& d) {
 }
 void editRulesAction(int id);
 void command(int i) {
-    if (i<0) {page=i+90;build();return;}
-    if (page==0) toggle(i);
+    if (i<0) {page=i==-87?4:i+90;build();return;}
+    if(page==4) {
+        switch(i) {
+            case 0:guard::put(L"TrafficMeter",task::meter=!task::meter);task::setup();break;
+            case 1:guard::put(L"TaskbarEdge",task::edge=!task::edge);break;
+            case 2:toggle(Volume);break;
+            case 3:pad::reader.reset();guard::put(L"TwoFingerScroll",pad::enabled=!pad::enabled);break;
+            case 4:toggle(WheelMax);break;
+            case 5:toggle(WheelMin);break;
+        }
+    } else if (page==0) toggle(i);
     else if (page==1) switch(i) {
         case 0:guard::toggleShield(false);return;
         case 1:guard::saveDelay(guard::delay>=7200?5:int(guard::delay)+5);break;
@@ -209,10 +228,6 @@ void command(int i) {
         case 6:page=1;build();return;
     } else switch(i) {
         case 0:toggleStartup();break;
-        case 6:
-            pad::reader.reset();
-            guard::put(L"TwoFingerScroll",pad::enabled=!pad::enabled);
-            break;
         case 1:slideMs=slideMs>=480?240:slideMs+120;guard::put(L"SlideMs",slideMs);break;
         case 2:case 3:case 5:editRulesAction(i);break;
         case 4:for(auto& s:slots) releaseSlot(s);break;
@@ -259,15 +274,21 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         }
         text(dc,large,ink,{px(73),px(16),px(330),px(63)},L"Preme Native");
         text(dc,small,accent,{px(330),px(16),px(516),px(63)},L"CallCraft Studio",DT_RIGHT);
-        const wchar_t* help[]={L"Scroll up on a group to cycle through its windows.",
+        const wchar_t* help[]={L"Hold a title bar or the Preme icon to pin or unpin.",
             L"Fade to black after a pause. Tap, click or press a key to return.",
             L"Choose how Preme starts and how your windows move.",
-            L"Quiet hours hide the clock and cover full-screen animations."};
+            L"Quiet hours hide the clock and skip the wake tips.",
+            L"See download and upload rates in a free taskbar gap."};
         text(dc,normal,muted,{px(26),px(126),px(524),px(165)},help[page]);
         if(page==1) text(dc,small,accent,{px(26),px(156),px(518),px(185)},guard::hotkey?L"Ctrl + Space   ·   Toggle ScreenGuard":L"Ctrl + Space is unavailable. Use the switch below.");
         if(page==3) text(dc,small,accent,{px(26),px(156),px(518),px(185)},L"Click a time to advance one hour. Equal times mean all day.");
-        if(page==2) text(dc,small,accent,{px(26),px(156),px(518),px(185)},L"Two fingers follow the scroll actions you enable under Windows.");
-        text(dc,small,muted,{px(26),px(538),px(520),px(570)},page==0?L"Drag Minimize to a corner to park. Hover there to bring the window back.":page==3?L"Keeping the PC awake during blackout uses more battery.":page==1?L"Your apps stay open. Use Win + L to lock Windows.":L"Ctrl + Alt + 1 / 2 / 3 / 4    Park or return       Ctrl + Alt + 0    Return all");
+        if(page==2 || page==4) {
+            text(dc,small,accent,{px(26),px(156),px(518),px(185)},page==4?L"TASKBAR":L"STARTUP AND MOTION");
+            int y=page==4?335:288;
+            text(dc,small,accent,{px(26),px(y),px(518),px(y+29)},page==4?L"WINDOW SCROLLING":L"RULES AND WINDOW CONTROLS");
+        }
+        if(page==0)text(dc,small,accent,{px(26),px(156),px(518),px(185)},L"TITLE BAR AND SHORTCUTS");
+        text(dc,small,muted,{px(26),px(538),px(520),px(570)},page==4?L"Groups open in pairs. Scroll up again to maximize each, down to reverse.":page==0?L"Drag Minimize to a corner to park. Hover there to bring the window back.":page==3?L"Keeping the PC awake during blackout uses more battery.":page==1?L"Your apps stay open. Use Win + L to lock Windows.":L"Ctrl + Alt + 1 / 2 / 3 / 4    Park or return       Ctrl + Alt + 0    Return all");
         RestoreDC(dc,saved);
         if(msg==WM_PAINT) EndPaint(h,&ps);
         return 0;
@@ -276,14 +297,14 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         RECT target=*reinterpret_cast<RECT*>(l);
         SetWindowPos(h,nullptr,target.left,target.top,target.right-target.left,target.bottom-target.top,
             SWP_NOZORDER|SWP_NOACTIVATE);
-        for (int i=0;i<3;++i) DestroyWindow(GetDlgItem(h,10+i));
+        for (int i=0;i<4;++i) DestroyWindow(GetDlgItem(h,10+i));
         DeleteObject(normal);DeleteObject(bold);DeleteObject(large);DeleteObject(small);DeleteObject(symbol);DeleteObject(background);
         return proc(h,WM_CREATE,0,0);
     }
     if (msg==WM_COMMAND) {
         if (!l && w==IDCANCEL) DestroyWindow(h);
         int id=LOWORD(w);
-        if (l && HIWORD(w)==BN_CLICKED && ((id>=10 && id<=12)||(id>=100 && id<=111))) command(id-100);
+        if (l && HIWORD(w)==BN_CLICKED && ((id>=10 && id<=13)||(id>=100 && id<=111))) command(id-100);
         return 0;
     }
     if (msg==WM_DESTROY) {

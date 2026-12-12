@@ -37,6 +37,8 @@ Each corner holds one window. Dropping a second window there returns the first o
 
 Hold still on an empty part of the title bar for about half a second. A small label confirms when Windows has applied the change. On a busy window you may see **Pinning…** briefly before **Always on top**. Hold again to unpin. A drag cancels the hold.
 
+Pin a second window and Preme releases the first one. This applies to pins made by Preme in the current session.
+
 **No room on the title bar?** Select the window, then hold the Preme icon in the notification area for half a second. This works even if the app has no title bar or Minimize button. A quick click still opens Settings. Right-click the icon to see which app the Pin or Unpin command will affect.
 
 | When you want to… | Try this |
@@ -49,19 +51,23 @@ Hold still on an empty part of the title bar for about half a second. A small la
 
 ## How do I restore a minimized window from the taskbar?
 
-Turn **General → Two-finger scroll gestures** on or off. The switch applies to all three scroll actions in the **Windows** tab. Each action also has its own switch.
+Turn **Taskbar → Two-finger scrolling** on or off. The switch applies to all three scroll actions in the **Taskbar** tab. Each action also has its own switch.
 
 Hover over the taskbar icon of a minimized window. Scroll up once to restore it at its previous size. Scroll up again to maximize it. Each swipe or short wheel burst moves one step.
 
 | Where the pointer is | Scroll up | Scroll down |
 | --- | --- | --- |
 | Single running app icon or blank title bar | Minimized → restored → maximized | Maximized → restored → minimized |
-| Grouped running apps | Bring the next window forward | Step down the active window in the group, or the most recent visible one |
+| Grouped running apps | Restore and maximize in pairs | Reverse the sequence |
 | Empty taskbar space or notification area | Raise volume | Lower volume |
 
 ### What if three windows share one icon?
 
-Point to the group and scroll up. The most recently used window comes forward first if you were working in another app. Keep scrolling in separate swipes to visit each window in turn. Use a window’s own title bar to resize just that one. Scrolling up on a single maximized window brings it forward.
+With four minimized windows, scroll up once per step. Preme restores the first two windows individually, then maximizes each in turn. Repeat for windows three and four. Scroll down to undo those steps in reverse. Each step acts on a window, so tabs inside one browser window stay together.
+
+<img src="screens/taskbar.png" width="340" alt="Taskbar settings for two-finger scrolling, volume and network speed">
+
+**Watching a download?** Turn on **Show network speed in MB/s** under **Taskbar**. The arrows show received and sent megabytes per second across active physical adapters. The meter looks for spare space on the primary taskbar and hides during ScreenGuard. The bottom-edge option helps reveal an auto-hidden taskbar without changing your Windows preferences. If ChatGPT covers the exact monitor rectangle, Preme leaves one pixel at the bottom for Explorer when you reach the edge. Disable **Reveal auto-hidden taskbar at bottom edge** to opt out.
 
 Windows draws the transitions using your animation preferences. Preme ignores unidentified buttons and never launches a pinned shortcut. An app’s own full-screen mode, such as F11 in a browser, has separate controls.
 
