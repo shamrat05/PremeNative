@@ -22,7 +22,7 @@ function Stop-SetupFixture {
     }
 }
 try {
-    foreach($f in 'build.ps1','icon.ps1','PremeNative.rc','desk.h','guard.h','feedback.h','rules.h','diagnostics.h','install.h','corners.cpp') {
+    foreach($f in 'build.ps1','icon.ps1','PremeNative.rc','desk.h','touchpad.h','guard.h','feedback.h','rules.h','diagnostics.h','install.h','corners.cpp') {
         $s=[IO.File]::ReadAllText((Join-Path $PSScriptRoot $f))
         $s=$s.Replace('PremeCornersHost','PremeSetupFixtureHost').Replace('PremeNativeInstance','PremeFixtureInstance').Replace('PremeNativeSetup','PremeFixtureSetup')
         if($f -eq 'diagnostics.h'){
@@ -33,7 +33,7 @@ try {
             $s=$s.Substring(0,$s.IndexOf('    HRESULT hr=SHGetFolderPathW'))+'    lstrcpyW(programs,source); *wcsrchr(programs,92)=0;'+$s.Substring($s.IndexOf('    swprintf_s(destination'))
             $s=$s.Substring(0,$s.IndexOf('    CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);',$s.IndexOf('int WINAPI wWinMain')))+'
     if(GetFileAttributesW(L"fail-once")!=INVALID_FILE_ATTRIBUTES && DeleteFileW(L"fail-once"))return 75;
-    (void)preferences;(void)mouseButton;(void)activated;(void)moved;(void)guard::startup;
+    (void)preferences;(void)mouseButton;(void)activated;(void)moved;(void)guard::startup;(void)pad::startup;
     tray.hIcon=makeIcon();
     addTray();
     MSG m;

@@ -43,6 +43,16 @@ Hold still on an empty part of the title bar for about half a second. A small la
 | Change volume | Turn on **Taskbar volume** under Windows, then scroll over the taskbar. Precision wheels accumulate small movements into steps. |
 | Find window actions | Right-click Close or the Preme Native tray icon. |
 
+## Use two fingers on a precision touchpad
+
+Turn **General → Two-finger scroll gestures** on or off. The switch applies to all three scroll actions in the **Windows** tab. Each action also has its own switch.
+
+- Over the taskbar, slide two fingers up to raise volume or down to lower it.
+- Over an empty title bar, slide up to maximize or down to minimize. One swipe acts on one window.
+- Inside an app, scrolling stays with the app. The switch leaves mouse wheel controls and ScreenGuard movement wake alone.
+
+No keyboard shortcut is reserved for this switch. Older touchpads that send only mouse wheel events may appear to Windows as a regular mouse.
+
 ## Give an OLED display a break
 
 Hover over the tray icon to check how many corners are occupied, whether gestures are paused and when ScreenGuard will start.
@@ -52,6 +62,7 @@ Open **ScreenGuard** and choose **Preview blackout**. The preview returns automa
 [![ScreenGuard blackout with a clock, remaining battery and a tip for adjusting the delay](screens/blackout.png)](screens/blackout.png)
 
 - The settings switch updates in place. **Ctrl + Space** switches ScreenGuard on or off with a brief confirmation. When you use the shortcut to turn it on, use the left or right arrow within three seconds to change the delay by 15 seconds.
+- While the blackout instructions are visible, press **Enter** to hide them and keep the screen dark. Turn **ScreenGuard → Show tips during blackout** back on to see them again. If another program has already reserved Enter, the prompt is omitted.
 - Click, tap or press a hardware key to return. Turn on **Wake on touchpad or mouse movement** to wake with a short glide. A resting finger may send no movement. **Ctrl + Alt + 0** also clears the overlay and returns parked windows.
 - **Use Win + L for privacy.** ScreenGuard leaves your session unlocked. A wake key can reach the active application. Windows still controls sleep.
 
@@ -135,7 +146,7 @@ $run.ExitCode
 
 Exit code 0 indicates success. Use `--test` for one round or `--soak` for 250. The tests create temporary windows and exercise pinning, slot replacement, positioning and saved origin recovery. They check sustained GDI and USER growth and skip animations. Use `--benchmark` and `--benchmark-parked` for short samples without live gesture hooks.
 
-Run `./test-install.ps1` to test updates and rollback in an isolated folder. Compile the separate test sources with the compiler and library flags from build.ps1. Add `-lgdiplus` for test-guard.cpp. Run it in an unlocked session to exercise the interface, repeat the ScreenGuard switch 100 times, verify status dismissal with settings open, save screenshots and briefly fade the display. Name the rules test `preme-rules.exe`. Run the controls test visibly with both wheel actions and middle close enabled.
+Run `./test-install.ps1` to test updates and rollback in an isolated folder. Compile the separate test sources with the compiler and library flags from build.ps1. Build test-touchpad.cpp as a console program with `-DUNICODE` in place of `-municode -mwindows`. It checks simulated movement and can exercise a connected precision touchpad’s hybrid report format. Add `-lgdiplus` for test-guard.cpp. Run it in an unlocked session to exercise the interface, repeat the ScreenGuard switch 100 times, verify status dismissal with settings open, save screenshots and briefly fade the display. Name the rules test `preme-rules.exe`. Run the controls test visibly with both wheel actions and middle close enabled.
 
 For Windows Terminal, open a disposable window with the fixed title `PremeParkingFixture`, then pass its decimal HWND and `--terminal --throws` to the ChatGPT test executable. The optional ChatGPT test takes a restored ChatGPT window’s decimal HWND and `--throws` or `--hold`. Empty all four slots first. These tests move the pointer and send real input. Leave the mouse alone until they finish.
 

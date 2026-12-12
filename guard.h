@@ -38,7 +38,15 @@ DWORD delay=120,tips=0;
 
 ULONGLONG began,quietUntil,fullSince,keysUntil;
 double alpha,startAlpha;
-RECT tipButton{};
+bool enterRegistered,enterHeld;
+void stopPrompt() {
+    if (enterRegistered) UnregisterHotKey(host,62);
+    enterRegistered=enterHeld=false;
+    KillTimer(host,25);
+}
+void checkEnterRelease() {
+    if (!enterHeld || !(GetAsyncKeyState(VK_RETURN)&0x8000)) stopPrompt();
+}
 void refresh();
 DWORD get(const wchar_t* key,DWORD fallback) {
     DWORD value=0,n=sizeof value;
@@ -71,6 +79,17 @@ void arrows(bool on) {
         if(!SetTimer(host,24,3000,nullptr)) arrows(false);
     } else KillTimer(host,24);
 }
+void hideTips() {
+    if(!enterRegistered || enterHeld || !active || waking || !fullSince || tips>=10)return;
+    tips=10;
+    put(L"GuardTips",tips);
+    arrows(false);
+    enterHeld=true;
+    // Hold the reservation through auto-repeat, then release it on key-up.
+    if(!SetTimer(host,25,40,nullptr)) stopPrompt();
+    if(curtain) InvalidateRect(curtain,nullptr,FALSE);
+    refresh();
+}
 void input(bool on) {
     RAWINPUTDEVICE devices[]={{1,2,RIDEV_INPUTSINK,host},{1,6,RIDEV_INPUTSINK,host}};
     if (!on) { inputSettings();return; }
@@ -82,7 +101,7 @@ void clear() {
     curtain=nullptr;
     if (active) input(false);
     active=waking=preview=false;
-    tipButton={};
+    stopPrompt();
     queueTray();
     alpha=0;
     fullSince=0;
@@ -92,6 +111,7 @@ void clear() {
 void wake() {
     if (!active || waking) return;
     arrows(false);
+    stopPrompt();
     waking=true;
     began=GetTickCount64();
     startAlpha=alpha;
@@ -151,10 +171,10 @@ void render(HDC dc,RECT area,bool tip,ULONGLONG seconds) {
     draw(-95,64,RGB(129,145,151),clock);
     draw(-8,19,RGB(117,152,146),line);
     if (tip) {
-        draw(55,17,RGB(126,134,144),motion?L"Move, tap or press a key to return.   ←  →  Adjust delay":L"Tap, click or press a key to return.   ←  →  Adjust delay");
-        draw(103,16,RGB(104,176,155),L"Don’t show tips again");
-        tipButton={x-105,y+102,x+105,y+139};
-    } else tipButton={};
+        draw(55,17,RGB(126,134,144),motion?L"Move, tap or click to return":L"Tap or click to return");
+        if (enterRegistered) draw(95,17,RGB(104,176,155),L"Press Enter to never show these tips again");
+        if (keysUntil) draw(132,15,RGB(126,134,144),L"←  →   Adjust idle delay");
+    }
     RestoreDC(dc,save);
 }
 LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
@@ -162,10 +182,6 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
     if (msg==WM_SETCURSOR) {SetCursor(nullptr);return TRUE;}
     if (msg==WM_MOUSEACTIVATE) return MA_NOACTIVATE;
     if (msg==WM_LBUTTONDOWN || msg==WM_RBUTTONDOWN || msg==WM_MBUTTONDOWN || msg==WM_POINTERDOWN) {
-        POINT p{};
-        GetCursorPos(&p);
-        ScreenToClient(h,&p);
-        if (PtInRect(&tipButton,p)) {tips=10;put(L"GuardTips",tips);}
         wake();return 0;
     }
     if (msg==WM_TIMER && w==33) {
@@ -186,9 +202,11 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
             if (GetMonitorInfoW(MonitorFromPoint(pt,MONITOR_DEFAULTTONEAREST),&mi)) {
                 RECT r=mi.rcMonitor;
                 OffsetRect(&r,-GetSystemMetrics(SM_XVIRTUALSCREEN),-GetSystemMetrics(SM_YVIRTUALSCREEN));
+                if(tips<10 && !enterRegistered)
+                    enterRegistered=RegisterHotKey(host,62,MOD_NOREPEAT,VK_RETURN)!=FALSE;
                 render(dc,r,tips<10,age/1000);
             }
-        } else tipButton={};
+        } else if(!enterHeld) stopPrompt();
         EndPaint(h,&ps);
         return 0;
     }
@@ -205,7 +223,7 @@ void begin(bool test=false) {
     if (!GetCursorPos(&origin)) origin={};
     active=true;preview=test;waking=false;
     queueTray();
-    alpha=0;fullSince=0;tipButton={};
+    alpha=0;fullSince=0;stopPrompt();
     arrows(false);
     input(true);
     SetLayeredWindowAttributes(curtain,0,0,LWA_ALPHA);
@@ -222,6 +240,7 @@ void tickGuard() {
         auto age=now-fullSince;
         if (preview && age>=1800) {wake();return;}
         if (age>=6500) {
+            if(!enterHeld)stopPrompt();
             if (tips<10) put(L"GuardTips",++tips);
             KillTimer(host,21);
             arrows(false);
@@ -262,6 +281,7 @@ void raw(LPARAM l) {
     if (GetRawInputData(reinterpret_cast<HRAWINPUT>(l),RID_INPUT,&d,&size,sizeof(RAWINPUTHEADER))==UINT(-1)) return;
     if (d.header.dwType==RIM_TYPEKEYBOARD && !(d.data.keyboard.Flags&RI_KEY_BREAK)) {
         auto k=d.data.keyboard.VKey;
+        if (k==VK_RETURN && enterRegistered) return;
         if (keysUntil && (k==VK_LEFT || k==VK_RIGHT)) return;
         if (d.header.hDevice || k==VK_ESCAPE) wake();
     }

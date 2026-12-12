@@ -10,7 +10,7 @@ const wchar_t* gestures[]={L"Park in a corner",L"Hold the title bar for Always o
 const wchar_t* settingsRows[][8]={
     {},
     {L"ScreenGuard",L"Idle delay",L"Preview blackout",L"Black out now",L"Show tips during blackout",L"Confirm when I return",L"Show shortcut at sign-in",L"Wake and quiet hours"},
-    {L"Start at sign-in",L"Slide speed",L"Edit shortcuts and app rules",L"Reload saved rules",L"Return all windows",L"Pause gestures"},
+    {L"Start at sign-in",L"Slide speed",L"Edit shortcuts and app rules",L"Reload saved rules",L"Return all windows",L"Pause gestures",L"Two-finger scroll gestures"},
     {L"Wake on touchpad or mouse movement",L"Quiet hours",L"Start",L"End",L"Open MyASUS",L"Back to ScreenGuard"}
 };
 bool shortcut(bool write=false) {
@@ -65,7 +65,7 @@ void build() {
             window,reinterpret_cast<HMENU>(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);
     };
     for(int i=0;i<3;++i) if (!GetDlgItem(window,10+i)) button(10+i,sections[i],24+i*166,78,162,38);
-    for(int i=0;i<(page==0?10:page==1?8:6);++i) {
+    for(int i=0;i<(page==0?10:page==1?8:page==2?7:6);++i) {
         int y=page?196+(page==1?42:47)*i:174+36*i;
         bool delay=page==1 && i==1;
         button(100+i,page?settingsRows[page][i]:gestures[i],24,y,delay?394:494,page==1?38:page?43:34);
@@ -113,6 +113,7 @@ void draw(DRAWITEMSTRUCT& d) {
         } else {
             if (!i) on=automatic;
             else if (i==5) on=paused;
+            else if (i==6) on=pad::enabled;
             else {
                 slider=false;
                 lstrcpyW(hint,i==1?(slideMs==240?L"Quick   ·   240 ms":slideMs==360?L"Smooth   ·   360 ms":L"Gentle   ·   480 ms"):
@@ -170,6 +171,10 @@ void command(int i) {
         case 5:page=1;build();return;
     } else switch(i) {
         case 0:toggleStartup();break;
+        case 6:
+            pad::reader.reset();
+            guard::put(L"TwoFingerScroll",pad::enabled=!pad::enabled);
+            break;
         case 1:slideMs=slideMs>=480?240:slideMs+120;guard::put(L"SlideMs",slideMs);break;
         case 2:case 3:case 5:editRulesAction(i);break;
         case 4:for(auto& s:slots) releaseSlot(s);break;
@@ -204,7 +209,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         text(dc,normal,muted,{px(26),px(126),px(524),px(165)},help[page]);
         if(page==1) text(dc,small,accent,{px(26),px(156),px(518),px(185)},guard::hotkey?L"Ctrl + Space   ·   Toggle ScreenGuard":L"Ctrl + Space is unavailable. Use the switch below.");
         if(page==3) text(dc,small,accent,{px(26),px(156),px(518),px(185)},L"Click a time to advance one hour. Equal times mean all day.");
-        if(page==2) text(dc,small,accent,{px(26),px(156),px(518),px(185)},L"Click Slide speed to cycle through the three settings.");
+        if(page==2) text(dc,small,accent,{px(26),px(156),px(518),px(185)},L"Two fingers control taskbar volume and enabled title bar scrolling.");
         text(dc,small,muted,{px(26),px(538),px(520),px(570)},page==3?L"To disable Pixel Refresh, open MyASUS and find ASUS OLED Care.":page==1?L"Your apps stay open. Use Win + L to lock Windows.":L"Ctrl + Alt + 1 / 2 / 3 / 4    Park or return       Ctrl + Alt + 0    Return all");
         RestoreDC(dc,saved);
         if(msg==WM_PAINT) EndPaint(h,&ps);

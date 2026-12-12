@@ -66,6 +66,10 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
         pump(180);
         if(desk::page!=i || !capture(desk::window,images[i])) return 10+i;
     }
+    desk::command(6);
+    if(pad::enabled)return 46;
+    desk::command(6);
+    if(!pad::enabled)return 47;
     desk::command(-89);
     for(int i=0;i<100;++i) {
         SendDlgItemMessageW(desk::window,100,BM_CLICK,0,0);
@@ -113,6 +117,13 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
     if(guard::alpha<0.99)return 21;
     pump(150);
     if(!capture(guard::curtain,L"screens/blackout.png"))return 22;
+    if(!guard::enterRegistered)return 48;
+    guard::hideTips();
+    guard::checkEnterRelease();
+    pump(80);
+    if(guard::tips!=10 || !guard::active || guard::waking || guard::enterRegistered || guard::keysUntil)return 49;
+    if(!RegisterHotKey(host,63,MOD_NOREPEAT,VK_RETURN))return 50;
+    UnregisterHotKey(host,63);
     SendMessageW(guard::curtain,WM_LBUTTONDOWN,0,0);
     for(int i=0;i<200 && guard::active;++i){guard::tickGuard();pump(10);}
     if(guard::active || guard::curtain)return 23;
@@ -120,7 +131,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
     reducedMotion=true;
     guard::begin();
     guard::tickGuard();
-    if(!guard::quiet() || guard::alpha<0.99)return 29;
+    if(!guard::quiet() || guard::alpha<0.99 || guard::enterRegistered)return 29;
     HWND other=CreateWindowExW(WS_EX_TOPMOST|WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW|WS_EX_LAYERED,L"STATIC",L"",WS_POPUP,
         0,0,GetSystemMetrics(SM_CXSCREEN),GetSystemMetrics(SM_CYSCREEN),nullptr,nullptr,inst,nullptr);
     if(!other)return 30;

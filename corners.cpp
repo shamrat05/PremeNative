@@ -4,6 +4,9 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <winver.h>
+extern "C" {
+#include <hidsdi.h>
+}
 #include <shlobj.h>
 #include <tlhelp32.h>
 #include <dwmapi.h>
@@ -646,6 +649,9 @@ LRESULT CALLBACK panelProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
 }
 
 #include "guard.h"
+int caption(HWND,POINT);
+void mouseAction(POINT,USHORT,short);
+#include "touchpad.h"
 #include "desk.h"
 
 void formatTray(wchar_t (&text)[128]) {
@@ -826,12 +832,14 @@ void startPress(POINT p) {
     }
 }
 
-void mouseAction(POINT p,USHORT flags,short delta);
 void input(LPARAM l) {
     if (paused || inMenu) return;
-    RAWINPUT data{};
-    UINT size=sizeof data;
-    if (GetRawInputData(reinterpret_cast<HRAWINPUT>(l),RID_INPUT,&data,&size,sizeof(RAWINPUTHEADER))==UINT(-1)) return;
+    alignas(RAWINPUT) BYTE packet[2048];
+    UINT size=sizeof packet;
+    UINT bytes=GetRawInputData(reinterpret_cast<HRAWINPUT>(l),RID_INPUT,packet,&size,sizeof(RAWINPUTHEADER));
+    if(bytes==UINT(-1) || bytes<sizeof(RAWINPUTHEADER))return;
+    auto& data=*reinterpret_cast<RAWINPUT*>(packet);
+    if(data.header.dwType==RIM_TYPEHID){pad::raw(data,bytes);return;}
     if (data.header.dwType==RIM_TYPEKEYBOARD) {
         static ULONGLONG esc=0;
         static HWND previous;
@@ -864,6 +872,7 @@ void input(LPARAM l) {
         RI_MOUSE_RIGHT_BUTTON_UP|RI_MOUSE_WHEEL))) return;
     POINT p{};
     if (!GetCursorPos(&p)) return;
+    if((flags&RI_MOUSE_WHEEL) && GetTickCount64()<pad::wheelUntil)flags&=~RI_MOUSE_WHEEL;
     mouseAction(p,flags,short(data.data.mouse.usButtonData));
 }
 // Use the system media-key path so volume follows the active playback device.
@@ -897,9 +906,7 @@ void adjustVolume(short delta) {
 }
 void mouseAction(POINT p,USHORT flags,short delta) {
     HWND h=GetAncestor(WindowFromPoint(p),GA_ROOT);
-    wchar_t cls[64]{};
-    GetClassNameW(h,cls,64);
-    if (!lstrcmpW(cls,L"Shell_TrayWnd") || !lstrcmpW(cls,L"Shell_SecondaryTrayWnd")) {
+    if (pad::taskbar(h)) {
         if ((flags&RI_MOUSE_WHEEL) && enabled[Volume]) {
             if(allowed(h,Volume))adjustVolume(delta);
         }
@@ -1091,6 +1098,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         if (w==20) {guard::idle();return 0;}
         if (w==21) {guard::tickGuard();return 0;}
         if (w==24) {guard::arrows(false);return 0;}
+        if (w==25) {guard::checkEnterRelease();return 0;}
         if (w==11) {hotCorner();return 0;}
         if (w==12) { sendPending(); return 0; }
         if (w==6) { KillTimer(host,6); verifyPin(); return 0; }
@@ -1133,7 +1141,9 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         case WM_MBUTTONDOWN: mouseAction(pt,RI_MOUSE_MIDDLE_BUTTON_DOWN,0); break;
         case WM_MBUTTONUP: mouseAction(pt,RI_MOUSE_MIDDLE_BUTTON_UP,0); break;
         case WM_RBUTTONUP: mouseAction(pt,RI_MOUSE_RIGHT_BUTTON_UP,0); break;
-        case WM_MOUSEWHEEL: mouseAction(pt,RI_MOUSE_WHEEL,short(HIWORD(w))); break;
+        case WM_MOUSEWHEEL:
+            if(GetTickCount64()>=pad::wheelUntil)mouseAction(pt,RI_MOUSE_WHEEL,short(HIWORD(w)));
+            break;
         }
         return 0;
     }
@@ -1151,6 +1161,11 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         for (int i=0;i<5;++i) if (shortcuts[i]) mask|=1<<i;
         return mask;
     }
+    case WM_INPUT_DEVICE_CHANGE:
+        if(reinterpret_cast<HANDLE>(l)==pad::reader.device) {
+            pad::reader.reset();pad::reader.device=nullptr;pad::reader.data=nullptr;
+        }
+        return 0;
     case WM_INPUT: if (guard::active) guard::raw(l); else input(l); break;
     case WM_POWERBROADCAST:
         if (w==PBT_APMSUSPEND || w==PBT_APMRESUMEAUTOMATIC) guard::clear();
@@ -1166,6 +1181,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
     case WM_HOTKEY: {
         if (benchmark) return 0;
         if (w==59) {guard::toggleShield();return 0;}
+        if (w==62) {guard::hideTips();return 0;}
         if ((w==60 || w==61) && guard::keysUntil) {
             guard::saveDelay(int(guard::delay)+(w==60?-15:15));
             guard::arrows(true);
@@ -1451,7 +1467,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int) {
     tray.hIcon=static_cast<HICON>(LoadImageW(inst,MAKEINTRESOURCEW(1),IMAGE_ICON,
         GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),0));
     if(!tray.hIcon)tray.hIcon=makeIcon();
-    if (!benchmark) {diagnostic("startup");addTray();guard::startup();queueTray();}
+    if (!benchmark) {diagnostic("startup");addTray();guard::startup();pad::startup();queueTray();}
     if (legacy) SetTimer(host,5,10000,nullptr);
     bool missing = false;
     for (int i=0;!benchmark && i<=4;++i) {
