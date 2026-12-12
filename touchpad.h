@@ -3,7 +3,7 @@
 // message. Read the digitizer's contacts without taking ownership of scrolling.
 namespace pad {
 bool enabled=true;
-ULONGLONG wheelUntil;
+ULONGLONG wheelUntil,gesture;
 struct Finger {ULONG id; LONG x,y;};
 struct Scroll {
     Finger a{},b{};
@@ -44,12 +44,16 @@ bool taskbar(HWND h) {
 void route(Finger a,Finger b,ULONGLONG now) {
     wheelUntil=now+220;
     if(!enabled || paused || legacy || inMenu || guard::active) {scroll={};return;}
+    if(!scroll.last || now-scroll.last>160 || scroll.a.id!=a.id || scroll.b.id!=b.id) {
+        ++gesture;
+        target=nullptr;
+    }
     int steps=scroll.step(a,b,now);
     if(scroll.locked)return;
     if(!scroll.started && !target) {
         POINT p{};
         if(GetCursorPos(&p))target=GetAncestor(WindowFromPoint(p),GA_ROOT);
-        if(!target || (taskbar(target)?!::enabled[Volume]:
+        if(!target || (taskbar(target)?(!::enabled[Volume] && !::enabled[WheelMin] && !::enabled[WheelMax]):
            ((!::enabled[WheelMin] && !::enabled[WheelMax]) || caption(target,p)!=HTCAPTION)))
             scroll.locked=true;
     }
@@ -59,7 +63,7 @@ void route(Finger a,Finger b,ULONGLONG now) {
         scroll.locked=true;return;
     }
     if(!taskbar(target))scroll.locked=true; // one minimize or maximize per gesture
-    mouseAction(p,RI_MOUSE_WHEEL,short(steps*WHEEL_DELTA));
+    mouseAction(p,RI_MOUSE_WHEEL,short(steps*WHEEL_DELTA),gesture);
 }
 
 struct Reader {

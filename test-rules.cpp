@@ -4,6 +4,13 @@
 #undef wWinMain
 int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
  testing=true;
+ if(scroll::nextState(true,false,true)!=SW_SHOWNORMAL || scroll::nextState(false,false,true)!=SW_MAXIMIZE ||
+    scroll::nextState(false,true,false)!=SW_RESTORE || scroll::nextState(false,false,false)!=SW_MINIMIZE ||
+    scroll::nextState(true,false,false) || scroll::nextState(false,true,true))return 30;
+ scroll::Burst burst{};
+ if(!burst.accept(120,100,1) || burst.accept(120,500,1) || burst.accept(-120,600,1) ||
+    !burst.accept(120,700,2) || burst.accept(-30,800,0) || !burst.accept(-90,810,0) ||
+    burst.accept(-120,830,0) || !burst.accept(-120,1200,0))return 31;
  Binding b{};
  if (!chord(L"Ctrl+Alt+Tab",b) || b.key!=VK_TAB || b.mods!=(MOD_CONTROL|MOD_ALT)) return 1;
  if (!chord(L"Win+Shift+Left",b) || b.key!=VK_LEFT || b.mods!=(MOD_WIN|MOD_SHIFT)) return 2;

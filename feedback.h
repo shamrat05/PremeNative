@@ -22,7 +22,7 @@ LRESULT CALLBACK feedbackProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         GetClientRect(h,&r);
         int save=SaveDC(dc);
         auto unit=[&](int n){return MulDiv(n,GetDpiForWindow(h),96);};
-        SetDCBrushColor(dc,RGB(26,32,42));
+        SetDCBrushColor(dc,RGB(25,28,39));
         FillRect(dc,&r,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
         SetBkMode(dc,TRANSPARENT);
         wchar_t label[48]{};
@@ -33,7 +33,7 @@ LRESULT CALLBACK feedbackProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         SelectObject(dc,font);
         SelectObject(dc,GetStockObject(NULL_PEN));
         SelectObject(dc,GetStockObject(DC_BRUSH));
-        SetDCBrushColor(dc,on?RGB(109,225,191):RGB(167,189,218));
+        SetDCBrushColor(dc,on?RGB(157,171,255):RGB(167,189,218));
         if (on) {
             POINT pin[]={{13,12},{23,12},{22,14},{22,18},{25,21},{19,21},{18,27},{17,21},{11,21},{14,18},{14,14}};
             for(auto& pt:pin) {pt.x=unit(pt.x);pt.y=unit(pt.y);}

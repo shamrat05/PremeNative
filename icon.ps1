@@ -24,10 +24,10 @@ try {
             for ($x=0;$x -lt $n;$x++) {
                 $a=([Math]::Min($x,$n-1-$x)+0.5)*16/$n
                 $b=([Math]::Min($y,$n-1-$y)+0.5)*16/$n
-                $pixel=0xff171f2b
+                $pixel=0xff1a2ffb
                 if ($a -lt 4 -and $b -lt 4 -and (($a-4)*($a-4)+($b-4)*($b-4)) -gt 16){$pixel=0}
                 if ($a -ge 3 -and $b -ge 3 -and $a -lt 7 -and $b -lt 7 -and ($a -lt 5 -or $b -lt 5)){
-                    $pixel=if($x -lt $n/2){0xff7ce6c1}else{0xff91bcff}
+                    $pixel=0xfff0f1fa
                 }
                 $writer.Write([int]$pixel)
             }

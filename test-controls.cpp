@@ -53,6 +53,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
         if (!IsZoomed(h)) return 11;
         if (!aim() || !send(MOUSEEVENTF_WHEEL,-WHEEL_DELTA)) return 12;
         wait(550);
+        if (IsIconic(h) || IsZoomed(h)) return 17;
+        if (!aim() || !send(MOUSEEVENTF_WHEEL,-WHEEL_DELTA)) return 18;
+        wait(550);
         if (!IsIconic(h)) return 13;
         ShowWindow(h,SW_RESTORE);
         wait(450);

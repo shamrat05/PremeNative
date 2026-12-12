@@ -31,7 +31,7 @@ Each corner holds one window. Dropping a second window there returns the first o
 
 ## Keep a window on top
 
-<img src="screens/pin.png" align="right" width="172" alt="Always on top confirmation with a mint pin">
+<img src="screens/pin.png" align="right" width="172" alt="Always on top confirmation with a blue pin">
 
 Hold still on an empty part of the title bar for about half a second. A small label confirms when Windows has applied the change. Hold again to unpin. A drag cancels the hold.
 
@@ -39,17 +39,24 @@ Hold still on an empty part of the title bar for about half a second. A small la
 | --- | --- |
 | Place two windows side by side | Drag Maximize left or right. A diagonal drag selects a quarter. |
 | Close a window | Middle-click its title bar. Double Escape is optional. |
-| Minimize or maximize | Enable title bar scrolling, then scroll down or up. |
-| Change volume | Turn on **Taskbar volume** under Windows, then scroll over the taskbar. Precision wheels accumulate small movements into steps. |
+| Minimize or maximize | Enable both scroll directions, then use a title bar or running app icon. |
+| Change volume | Turn on **Volume on empty taskbar space** under Windows and scroll between icons. Precision wheels accumulate small movements into steps. |
 | Find window actions | Right-click Close or the Preme Native tray icon. |
 
-## Use two fingers on a precision touchpad
+## Scroll a window back into place
 
 Turn **General → Two-finger scroll gestures** on or off. The switch applies to all three scroll actions in the **Windows** tab. Each action also has its own switch.
 
-- Over the taskbar, slide two fingers up to raise volume or down to lower it.
-- Over an empty title bar, slide up to maximize or down to minimize. One swipe acts on one window.
-- Inside an app, scrolling stays with the app. The switch leaves mouse wheel controls and ScreenGuard movement wake alone.
+Hover over the taskbar icon of a minimized window. Scroll up once to restore it at its previous size. Scroll up again to maximize it. Each swipe or short wheel burst moves one step.
+
+| Where the pointer is | Scroll up | Scroll down |
+| --- | --- | --- |
+| Single running app icon or blank title bar | Minimized → restored → maximized | Maximized → restored → minimized |
+| Empty taskbar space | Raise volume | Lower volume |
+
+Windows draws the transitions using your system animation preferences. Preme leaves ambiguous grouped icons and unidentified buttons alone. It never launches a pinned shortcut. App-specific full-screen modes such as browser F11 have separate controls.
+
+Inside an app, scrolling stays with the app. The switch leaves mouse wheel controls and ScreenGuard movement wake alone.
 
 No keyboard shortcut is reserved for this switch. Older touchpads that send only mouse wheel events may appear to Windows as a regular mouse.
 

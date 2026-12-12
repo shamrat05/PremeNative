@@ -13,6 +13,9 @@ extern "C" {
 #include <cstdio>
 #include <objbase.h>
 #include <shobjidl.h>
+#include <uiautomation.h>
+#include <propkey.h>
+#include <appmodel.h>
 
 namespace {
 #include "diagnostics.h"
@@ -25,9 +28,9 @@ const FeatureInfo features[Count] = {
     {L"HoldToBeOnTopINI", L"Hold title bar to pin or unpin",true},
     {L"PressWheelToCloseINI", L"Middle-click title bar to close",true},
     {L"PositionWindowsINI", L"Drag maximize button to position",true},
-    {L"WheelWindowDownINI", L"Scroll down on title bar to minimize",false},
-    {L"WheelToMaximizeINI", L"Scroll up on title bar to maximize",false},
-    {L"WheelTskBarVolINI", L"Scroll taskbar to adjust volume",true},
+    {L"WheelWindowDownINI", L"Scroll down to restore or minimize",false},
+    {L"WheelToMaximizeINI", L"Scroll up to restore or maximize",false},
+    {L"WheelTskBarVolINI", L"Scroll empty taskbar space for volume",true},
     {L"VisibleOpINI", L"Right-click close button for actions",true},
     {L"CursorUpINI", L"Move pointer toward taskbar menu",true},
     {L"EscEscINI", L"Double Escape to close a window",false}
@@ -547,7 +550,7 @@ LRESULT CALLBACK panelProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         HICON small=static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(1),IMAGE_ICON,
             GetSystemMetricsForDpi(SM_CXSMICON,GetDpiForWindow(h)),GetSystemMetricsForDpi(SM_CYSMICON,GetDpiForWindow(h)),LR_SHARED));
         if(small) SendMessageW(h,WM_SETICON,ICON_SMALL,reinterpret_cast<LPARAM>(small));
-        surface=CreateSolidBrush(RGB(20,24,31));
+        surface=CreateSolidBrush(RGB(17,19,26));
         bodyFont=CreateFontW(-scale(h,15),0,0,0,FW_MEDIUM,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
         headingFont=CreateFontW(-scale(h,24),0,0,0,FW_SEMIBOLD,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
         int controls=promptText?(chooseInstall?3:1):Count;
@@ -578,7 +581,7 @@ LRESULT CALLBACK panelProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
             scale(h,28),scale(h,28),0,nullptr,DI_NORMAL);
         TextOutW(dc,scale(h,promptText?60:22),scale(h,16),label,lstrlenW(label));
         SelectObject(dc,bodyFont);
-        SetTextColor(dc,RGB(151,191,207));
+        SetTextColor(dc,RGB(178,184,207));
         label=legacy?L"Legacy Preme active · Ctrl+Alt+1–4 for corners":L"Ctrl+Alt+1–4   Park or restore     ·     0   Restore all";
         if (promptText) {
             RECT content{scale(h,22),scale(h,58),scale(h,407),scale(h,158)};
@@ -598,7 +601,7 @@ LRESULT CALLBACK panelProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         FillRect(dc,&r,surface);
         SelectObject(dc,GetStockObject(NULL_PEN));
         SelectObject(dc,GetStockObject(DC_BRUSH));
-        SetDCBrushColor(dc,(d->itemState&ODS_SELECTED)?RGB(50,67,83):RGB(32,39,50));
+        SetDCBrushColor(dc,(d->itemState&ODS_SELECTED)?RGB(55,62,95):promptText && !i?RGB(26,47,251):RGB(30,33,46));
         RoundRect(dc,0,0,r.right,r.bottom,scale(h,14),scale(h,14));
         SelectObject(dc,bodyFont);
         SetBkMode(dc,TRANSPARENT);
@@ -606,7 +609,7 @@ LRESULT CALLBACK panelProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         if (promptText) {
             wchar_t text[32]{};
             GetWindowTextW(d->hwndItem,text,32);
-            if (!i) SetTextColor(dc,RGB(104,216,181));
+            if (!i) SetTextColor(dc,RGB(255,255,255));
             DrawTextW(dc,text,-1,&r,DT_SINGLELINE|DT_VCENTER|DT_CENTER);
             if (d->itemState&ODS_FOCUS) DrawFocusRect(dc,&r);
             RestoreDC(dc,save);
@@ -615,7 +618,7 @@ LRESULT CALLBACK panelProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         r.left=scale(h,12);
         DrawTextW(dc,features[i].label,-1,&r,DT_SINGLELINE|DT_VCENTER);
         bool on=enabled[i];
-        SetDCBrushColor(dc,on?RGB(104,216,181):RGB(87,99,118));
+        SetDCBrushColor(dc,on?RGB(157,171,255):RGB(87,99,118));
         int x=r.right-scale(h,52), y=scale(h,9), size=scale(h,20);
         RoundRect(dc,x,y,x+scale(h,38),y+size,size,size);
         x+=scale(h,on?21:3);
@@ -650,7 +653,7 @@ LRESULT CALLBACK panelProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
 
 #include "guard.h"
 int caption(HWND,POINT);
-void mouseAction(POINT,USHORT,short);
+void mouseAction(POINT,USHORT,short,ULONGLONG gesture=0);
 #include "touchpad.h"
 #include "desk.h"
 
@@ -904,12 +907,12 @@ void adjustVolume(short delta) {
         diagnostic("volume input blocked",error);
     }
 }
-void mouseAction(POINT p,USHORT flags,short delta) {
+#include "scroll.h"
+void mouseAction(POINT p,USHORT flags,short delta,ULONGLONG gesture) {
     HWND h=GetAncestor(WindowFromPoint(p),GA_ROOT);
     if (pad::taskbar(h)) {
-        if ((flags&RI_MOUSE_WHEEL) && enabled[Volume]) {
-            if(allowed(h,Volume))adjustVolume(delta);
-        }
+        if ((flags&RI_MOUSE_WHEEL) && delta && (enabled[Volume] || enabled[WheelMin] || enabled[WheelMax]))
+            scroll::enqueue({h,p,GetTickCount64(),gesture,delta});
         if ((flags&RI_MOUSE_RIGHT_BUTTON_UP) && enabled[CursorUp] && !(GetAsyncKeyState(VK_SHIFT)&0x8000)) {
             taskPoint=p;
             SetTimer(host,3,200,nullptr);
@@ -928,8 +931,7 @@ void mouseAction(POINT p,USHORT flags,short delta) {
         }
     }
     if (hit==HTCAPTION && (flags&RI_MOUSE_WHEEL)) {
-        if (delta>0 && enabled[WheelMax] && allowed(h,WheelMax)) ShowWindowAsync(h,SW_MAXIMIZE);
-        if (delta<0 && enabled[WheelMin] && allowed(h,WheelMin)) ShowWindowAsync(h,SW_MINIMIZE);
+        scroll::step(h,delta,GetTickCount64(),gesture);
     }
     if (hit==HTCLOSE && (flags&RI_MOUSE_RIGHT_BUTTON_UP) && enabled[Options] && allowed(h,Options))
         PostMessageW(host,WM_APP+5,reinterpret_cast<WPARAM>(h),0);
@@ -978,11 +980,11 @@ void paintRow(DRAWITEMSTRUCT& d) {
     int save=SaveDC(d.hDC);
     RECT r=d.rcItem;
     bool selected=(d.itemState&ODS_SELECTED) && !(d.itemState&ODS_DISABLED);
-    SetDCBrushColor(d.hDC,selected?RGB(41,59,71):RGB(23,29,38));
+    SetDCBrushColor(d.hDC,selected?RGB(43,51,98):RGB(25,28,39));
     FillRect(d.hDC,&r,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
     SetBkMode(d.hDC,TRANSPARENT);
     SelectObject(d.hDC,menuFont);
-    SetTextColor(d.hDC,RGB(103,210,180));
+    SetTextColor(d.hDC,RGB(157,171,255));
     constexpr UINT flags=DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX;
     r.left+=units(10);
     r.right-=units(17);
@@ -1037,7 +1039,7 @@ void menu(HWND target) {
     GetCursorPos(&p);
     rowCount=0;
     menuDpi=GetDpiForWindow(host);
-    menuColor=CreateSolidBrush(RGB(23,29,38));
+    menuColor=CreateSolidBrush(RGB(25,28,39));
     menuFont=CreateFontW(-units(15),0,0,0,FW_MEDIUM,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
     styleMenu(m);
     SetForegroundWindow(host);
@@ -1076,6 +1078,7 @@ void menu(HWND target) {
 LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
     if (taskbarCreated && msg == taskbarCreated) { addTray(); return 0; }
     switch (msg) {
+    case scroll::ready: scroll::complete();return 0;
     case WM_APP+13: syncTray();return 0;
     case frameEvent:
         framePending=false;
@@ -1249,7 +1252,7 @@ bool darkPaint(HWND ui) {
     auto previous=SelectObject(dc,bitmap);
     PatBlt(dc,0,0,430,534,WHITENESS);
     SendMessageW(ui,WM_PRINTCLIENT,reinterpret_cast<WPARAM>(dc),PRF_CLIENT);
-    bool ok=GetPixel(dc,0,0)==RGB(20,24,31) && GetPixel(dc,429,533)==RGB(20,24,31);
+    bool ok=GetPixel(dc,0,0)==RGB(17,19,26) && GetPixel(dc,429,533)==RGB(17,19,26);
     MenuRow row{L"Restore all",false,false};
     DRAWITEMSTRUCT d{};
     d.hDC=dc;
@@ -1259,7 +1262,7 @@ bool darkPaint(HWND ui) {
     for (UINT state : {0u,UINT(ODS_SELECTED),UINT(ODS_DISABLED)}) {
         d.itemState=state;
         paintRow(d);
-        ok=ok && GetPixel(dc,2,2)==(state==ODS_SELECTED?RGB(41,59,71):RGB(23,29,38));
+        ok=ok && GetPixel(dc,2,2)==(state==ODS_SELECTED?RGB(43,51,98):RGB(25,28,39));
     }
     SelectObject(dc,previous);
     DeleteObject(bitmap);

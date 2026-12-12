@@ -2,11 +2,18 @@
 namespace desk {
 int page;
 HWND window;
-HFONT normal,bold,large,small;
+HFONT normal,bold,large,small,symbol;
+struct SwitchMotion { double from; bool target,known; ULONGLONG at; };
+SwitchMotion states[10]{};
+double position(const SwitchMotion& state,ULONGLONG now) {
+    if(!state.at || reducedMotion || now-state.at>=150)return double(state.target);
+    double left=1.0-double(now-state.at)/150.0;
+    return state.target+(state.from-state.target)*left*left*left;
+}
 HBRUSH background;
 bool automatic;
 const wchar_t* sections[]={L"Windows",L"ScreenGuard",L"General"};
-const wchar_t* gestures[]={L"Park in a corner",L"Hold the title bar for Always on top",L"Middle-click to close",L"Drag Maximize to arrange",L"Scroll down to minimize",L"Scroll up to maximize",L"Taskbar volume",L"Right-click Close for actions",L"Move to taskbar menu",L"Double Escape to close"};
+const wchar_t* gestures[]={L"Park in a corner",L"Hold the title bar for Always on top",L"Middle-click to close",L"Drag Maximize to arrange",L"Scroll down to restore or minimize",L"Scroll up to restore or maximize",L"Volume on empty taskbar space",L"Right-click Close for actions",L"Move to taskbar menu",L"Double Escape to close"};
 const wchar_t* settingsRows[][8]={
     {},
     {L"ScreenGuard",L"Idle delay",L"Preview blackout",L"Black out now",L"Show tips during blackout",L"Confirm when I return",L"Show shortcut at sign-in",L"Wake and quiet hours"},
@@ -51,7 +58,8 @@ void text(HDC dc,HFONT font,COLORREF color,RECT r,const wchar_t* value,UINT alig
     SetTextColor(dc,color);
     DrawTextW(dc,value,-1,&r,DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|align);
 }
-constexpr COLORREF ink=RGB(236,241,249),muted=RGB(161,178,197),accent=RGB(120,221,197),base=RGB(17,21,29);
+constexpr COLORREF ink=RGB(240,241,250),muted=RGB(178,184,207),accent=RGB(157,171,255),base=RGB(17,19,26);
+constexpr COLORREF blue=RGB(26,47,251),card=RGB(30,33,46);
 void box(HDC dc,RECT r,COLORREF c,int radius) {
     SelectObject(dc,GetStockObject(DC_BRUSH));
     SelectObject(dc,GetStockObject(NULL_PEN));
@@ -59,6 +67,10 @@ void box(HDC dc,RECT r,COLORREF c,int radius) {
     RoundRect(dc,r.left,r.top,r.right,r.bottom,px(radius),px(radius));
 }
 void build() {
+    KillTimer(window,86);
+    for(auto& s:states)s={};
+    bool shown=IsWindowVisible(window);
+    if(shown)SendMessageW(window,WM_SETREDRAW,FALSE,0);
     for (int i=0;i<12;++i) if (HWND old=GetDlgItem(window,100+i)) DestroyWindow(old);
     auto button=[](int id,const wchar_t* label,int x,int y,int width,int height) {
         CreateWindowExW(0,L"BUTTON",label,WS_VISIBLE|WS_CHILD|WS_TABSTOP|BS_OWNERDRAW,px(x),px(y),px(width),px(height),
@@ -74,21 +86,25 @@ void build() {
             button(111,L"+",472,y,46,38);
         }
     }
+    if(shown)SendMessageW(window,WM_SETREDRAW,TRUE,0);
     InvalidateRect(window,nullptr,FALSE);
     RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
 }
 void draw(DRAWITEMSTRUCT& d) {
-    HDC dc=d.hDC;
-    int saved=SaveDC(dc);
     RECT r=d.rcItem;
+    HDC buffer=CreateCompatibleDC(d.hDC);
+    HBITMAP image=buffer?CreateCompatibleBitmap(d.hDC,r.right,r.bottom):nullptr;
+    HDC dc=image?buffer:d.hDC;
+    int saved=SaveDC(dc);
+    if(image)SelectObject(dc,image);
     FillRect(dc,&r,background);
     wchar_t label[96]{},hint[64]{};
     GetWindowTextW(d.hwndItem,label,96);
     int i=int(d.CtlID)-100;
     bool tab=i<0,selected=tab && int(d.CtlID)==10+(page==3?1:page);
     bool down=d.itemState&ODS_SELECTED;
-    box(dc,r,down?RGB(49,66,84):selected?RGB(34,62,64):tab?base:RGB(28,35,46),14);
-    if (tab || i>=10) text(dc,bold,selected || i>=10?accent:muted,r,label,DT_CENTER);
+    box(dc,r,down?RGB(55,62,95):selected?blue:tab?RGB(25,28,39):card,12);
+    if (tab || i>=10) text(dc,bold,selected?RGB(255,255,255):i>=10?accent:muted,r,label,DT_CENTER);
     else {
         bool on=false,slider=true;
         if (!page) on=enabled[i];
@@ -120,19 +136,36 @@ void draw(DRAWITEMSTRUCT& d) {
                     i==4?L"Ctrl + Alt + 0":L"›");
             }
         }
-        r.left+=px(15);r.right-=px(15);
+        static const wchar_t* icons[]={L"\ue740\ue718\ue8bb\ue7f4\ue74b\ue74a\ue767\ue712\ue7c9\ue765",
+            L"\ue7f4\ue823\ue768\ue708\ue946\ue73e\ue753\ue708",
+            L"\ue7e8\ue916\ue70f\ue72c\ue73f\ue769\ue7c9",L"\ue7c9\ue708\ue823\ue823\ue8a7\ue72b"};
+        wchar_t glyph[]={icons[page][i],0};
+        text(dc,symbol,accent,{px(11),0,px(37),r.bottom},glyph,DT_CENTER);
+        r.left+=px(46);r.right-=px(15);
         text(dc,normal,ink,r,label);
         if (!slider) text(dc,normal,accent,r,hint,DT_RIGHT);
         else {
-            int y=(r.bottom-r.top-px(18))/2;
-            box(dc,{r.right-px(34),y,r.right,y+px(18)},on?accent:RGB(69,82,102),18);
-            int x=r.right-px(on?16:32);
-            SetDCBrushColor(dc,on?RGB(14,43,40):ink);
-            Ellipse(dc,x,y+px(2),x+px(14),y+px(16));
+            auto& state=states[i];
+            auto now=GetTickCount64();
+            if(!state.known)state={double(on),on,true,0};
+            if(state.target!=on) {
+                state={position(state,now),on,true,now};
+                if(reducedMotion || !SetTimer(window,86,16,nullptr))state.at=0;
+            }
+            double t=position(state,now);
+            int y=(r.bottom-px(20))/2;
+            auto mix=[&](int a,int b){return int(a+(b-a)*t);};
+            box(dc,{r.right-px(38),y,r.right,y+px(20)},RGB(mix(80,26),mix(85,47),mix(107,251)),20);
+            int x=r.right-px(35)+int(px(18)*t+0.5);
+            SetDCBrushColor(dc,RGB(255,255,255));
+            Ellipse(dc,x,y+px(3),x+px(14),y+px(17));
         }
     }
     if ((d.itemState&ODS_FOCUS) && !(d.itemState&ODS_NOFOCUSRECT)) {RECT focus=d.rcItem;InflateRect(&focus,-3,-3);DrawFocusRect(dc,&focus);}
+    if(image)BitBlt(d.hDC,0,0,d.rcItem.right,d.rcItem.bottom,dc,0,0,SRCCOPY);
     RestoreDC(dc,saved);
+    if(buffer)DeleteDC(buffer);
+    if(image)DeleteObject(image);
 }
 void editRulesAction(int id);
 void command(int i) {
@@ -187,10 +220,22 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         automatic=shortcut();
         auto font=[](int n,int weight) {return CreateFontW(-px(n),0,0,0,weight,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");};
         normal=font(15,FW_NORMAL);bold=font(15,FW_SEMIBOLD);large=font(26,FW_SEMIBOLD);small=font(13,FW_MEDIUM);
+        symbol=CreateFontW(-px(16),0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,L"Segoe Fluent Icons");
         background=CreateSolidBrush(base);
         BOOL dark=TRUE;
         DwmSetWindowAttribute(h,20,&dark,sizeof dark);
         build();return 0;
+    }
+    if(msg==WM_TIMER && w==86) {
+        bool running=false;
+        auto now=GetTickCount64();
+        for(int i=0;i<10;++i)if(states[i].at) {
+            if(now-states[i].at>=150 || reducedMotion)states[i].at=0;
+            else running=true;
+            if(HWND row=GetDlgItem(h,100+i))InvalidateRect(row,nullptr,FALSE);
+        }
+        if(!running)KillTimer(h,86);
+        return 0;
     }
     if (msg==WM_DRAWITEM) {draw(*reinterpret_cast<DRAWITEMSTRUCT*>(l));return TRUE;}
     if (msg==WM_ERASEBKGND) return TRUE;
@@ -200,17 +245,24 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         int saved=SaveDC(dc);
         RECT area{};
         GetClientRect(h,&area);FillRect(dc,&area,background);
-        text(dc,large,ink,{px(26),px(16),px(330),px(63)},L"Preme Native");
+        box(dc,{px(25),px(22),px(61),px(58)},blue,16);
+        for(int i=0;i<4;++i) {
+            int x=i&1?45:32,y=i&2?42:29;
+            int v=x+(i&1?6:0),u=y+(i&2?6:0);
+            box(dc,{px(x),px(u),px(x+9),px(u+3)},ink,2);
+            box(dc,{px(v),px(y),px(v+3),px(y+9)},ink,2);
+        }
+        text(dc,large,ink,{px(73),px(16),px(330),px(63)},L"Preme Native");
         text(dc,small,accent,{px(330),px(16),px(516),px(63)},L"CallCraft Studio",DT_RIGHT);
-        const wchar_t* help[]={L"Drag Minimize to a corner. Hover there to bring the window back.",
+        const wchar_t* help[]={L"Scroll on a title bar or a single app icon to resize in steps.",
             L"Fade to black after a pause. Tap, click or press a key to return.",
             L"Choose how Preme starts and how your windows move.",
             L"Quiet hours hide the clock and cover full-screen animations."};
         text(dc,normal,muted,{px(26),px(126),px(524),px(165)},help[page]);
         if(page==1) text(dc,small,accent,{px(26),px(156),px(518),px(185)},guard::hotkey?L"Ctrl + Space   ·   Toggle ScreenGuard":L"Ctrl + Space is unavailable. Use the switch below.");
         if(page==3) text(dc,small,accent,{px(26),px(156),px(518),px(185)},L"Click a time to advance one hour. Equal times mean all day.");
-        if(page==2) text(dc,small,accent,{px(26),px(156),px(518),px(185)},L"Two fingers control taskbar volume and enabled title bar scrolling.");
-        text(dc,small,muted,{px(26),px(538),px(520),px(570)},page==3?L"To disable Pixel Refresh, open MyASUS and find ASUS OLED Care.":page==1?L"Your apps stay open. Use Win + L to lock Windows.":L"Ctrl + Alt + 1 / 2 / 3 / 4    Park or return       Ctrl + Alt + 0    Return all");
+        if(page==2) text(dc,small,accent,{px(26),px(156),px(518),px(185)},L"Two fingers follow the scroll actions you enable under Windows.");
+        text(dc,small,muted,{px(26),px(538),px(520),px(570)},page==0?L"Drag Minimize to a corner to park. Hover there to bring the window back.":page==3?L"To disable Pixel Refresh, open MyASUS and find ASUS OLED Care.":page==1?L"Your apps stay open. Use Win + L to lock Windows.":L"Ctrl + Alt + 1 / 2 / 3 / 4    Park or return       Ctrl + Alt + 0    Return all");
         RestoreDC(dc,saved);
         if(msg==WM_PAINT) EndPaint(h,&ps);
         return 0;
@@ -220,7 +272,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         SetWindowPos(h,nullptr,target.left,target.top,target.right-target.left,target.bottom-target.top,
             SWP_NOZORDER|SWP_NOACTIVATE);
         for (int i=0;i<3;++i) DestroyWindow(GetDlgItem(h,10+i));
-        DeleteObject(normal);DeleteObject(bold);DeleteObject(large);DeleteObject(small);DeleteObject(background);
+        DeleteObject(normal);DeleteObject(bold);DeleteObject(large);DeleteObject(small);DeleteObject(symbol);DeleteObject(background);
         return proc(h,WM_CREATE,0,0);
     }
     if (msg==WM_COMMAND) {
@@ -230,7 +282,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         return 0;
     }
     if (msg==WM_DESTROY) {
-        DeleteObject(normal);DeleteObject(bold);DeleteObject(large);DeleteObject(small);DeleteObject(background);
+        DeleteObject(normal);DeleteObject(bold);DeleteObject(large);DeleteObject(small);DeleteObject(symbol);DeleteObject(background);
         window=nullptr;return 0;
     }
     return DefWindowProcW(h,msg,w,l);
