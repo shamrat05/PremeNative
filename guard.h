@@ -65,10 +65,10 @@ void arrows(bool on) {
     UnregisterHotKey(host,61);
     keysUntil=0;
     if (on) {
-        RegisterHotKey(host,60,MOD_NOREPEAT,VK_LEFT);
-        RegisterHotKey(host,61,MOD_NOREPEAT,VK_RIGHT);
+        if(!RegisterHotKey(host,60,MOD_NOREPEAT,VK_LEFT) ||
+           !RegisterHotKey(host,61,MOD_NOREPEAT,VK_RIGHT)) {arrows(false);return;}
         keysUntil=GetTickCount64()+3000;
-        SetTimer(host,24,3000,nullptr);
+        if(!SetTimer(host,24,3000,nullptr)) arrows(false);
     } else KillTimer(host,24);
 }
 void input(bool on) {
@@ -78,10 +78,12 @@ void input(bool on) {
 }
 void clear() {
     KillTimer(host,21);
-    if (curtain) DestroyWindow(curtain);
+    if (curtain) {KillTimer(curtain,33);DestroyWindow(curtain);}
     curtain=nullptr;
     if (active) input(false);
     active=waking=preview=false;
+    tipButton={};
+    queueTray();
     alpha=0;
     fullSince=0;
     quietUntil=GetTickCount64()+delay*1000ULL;
@@ -89,6 +91,7 @@ void clear() {
 }
 void wake() {
     if (!active || waking) return;
+    arrows(false);
     waking=true;
     began=GetTickCount64();
     startAlpha=alpha;
@@ -98,17 +101,27 @@ void movement(POINT pt,DWORD flags) {
     if (motion && active && !waking && !(flags&LLMHF_INJECTED) &&
         (abs(pt.x-origin.x)>=5 || abs(pt.y-origin.y)>=5)) wake();
 }
-void toggleShield() {
-    enabled=!enabled;
+bool startIdleTimer() {
+    if(SetTimer(host,20,1000,nullptr))return true;
+    diagnostic("ScreenGuard timer",GetLastError());
+    notify(L"ScreenGuard could not start. Try enabling it again.");
+    return false;
+}
+void toggleShield(bool announce=true) {
+    dismissTip();
+    KillTimer(host,20);
+    arrows(false);
+    if(active) wake();
+    enabled=!enabled && startIdleTimer();
     put(L"GuardEnabled",enabled);
-    if(enabled) SetTimer(host,20,1000,nullptr); else KillTimer(host,20);
-    if (!enabled) wake();
     quietUntil=GetTickCount64()+delay*1000ULL;
-    arrows(enabled);
-    wchar_t label[64],value[48];
-    delayText(value);
-    swprintf_s(label,L"ScreenGuard · %s",enabled?value:L"Off");
-    statusTip(label);
+    if (announce && !active) {
+        if(enabled) arrows(true);
+        wchar_t label[64],value[48];
+        delayText(value);
+        swprintf_s(label,L"ScreenGuard · %s",enabled?value:L"Off");
+        statusTip(label);
+    }
     refresh();
 }
 void render(HDC dc,RECT area,bool tip,ULONGLONG seconds) {
@@ -183,6 +196,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
 }
 void begin(bool test=false) {
     if (active || !host) return;
+    dismissTip();
     curtain=CreateWindowExW(WS_EX_LAYERED|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TOPMOST,
         L"PremeScreenGuard",L"ScreenGuard",WS_POPUP,GetSystemMetrics(SM_XVIRTUALSCREEN),
         GetSystemMetrics(SM_YVIRTUALSCREEN),GetSystemMetrics(SM_CXVIRTUALSCREEN),
@@ -190,6 +204,7 @@ void begin(bool test=false) {
     if (!curtain) return;
     if (!GetCursorPos(&origin)) origin={};
     active=true;preview=test;waking=false;
+    queueTray();
     alpha=0;fullSince=0;tipButton={};
     arrows(false);
     input(true);
@@ -229,12 +244,15 @@ void tickGuard() {
         if (quiet()) {KillTimer(host,21);InvalidateRect(curtain,nullptr,FALSE);return;}
         if (tips<10) arrows(true);
         InvalidateRect(curtain,nullptr,FALSE);
-        SetTimer(host,21,preview?200:500,nullptr);
+        if(!SetTimer(host,21,preview?200:500,nullptr))clear();
     }
 }
 void idle() {
+    static bool wasQuiet=false;
+    bool nowQuiet=quiet();
+    if(wasQuiet!=nowQuiet) {wasQuiet=nowQuiet;queueTray();}
     if (active) {cover();return;}
-    if (!enabled || paused || inMenu || GetTickCount64()<quietUntil) return;
+    if (!enabled || inMenu || GetTickCount64()<quietUntil) return;
     LASTINPUTINFO inputInfo{sizeof(LASTINPUTINFO),0};
     if (GetLastInputInfo(&inputInfo) && DWORD(GetTickCount()-inputInfo.dwTime)>=delay*1000) begin();
 }
@@ -265,7 +283,7 @@ void startup() {
     if (delay<5 || delay>7200) delay=120;
     hotkey=RegisterHotKey(host,59,MOD_CONTROL|MOD_NOREPEAT,VK_SPACE);
     quietUntil=GetTickCount64()+delay*1000ULL;
-    if(enabled) SetTimer(host,20,1000,nullptr);
+    if(enabled) enabled=startIdleTimer();
     if (guide && hotkey) statusTip(L"Ctrl+Space   ·   ScreenGuard");
 }
 }

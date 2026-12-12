@@ -121,6 +121,7 @@ struct Slot {
     POINT home{};
 };
 Slot slots[4];
+void queueTray();
 Target drag;
 POINT start;
 RECT startRect;
@@ -203,6 +204,7 @@ BOOL CALLBACK recover(HWND h,LPARAM) {
     return TRUE;
 }
 void discard(Slot& s) {
+    if (s.app.hwnd) queueTray();
     if (s.app.valid()) clearOrigin(s.app.hwnd);
     s={};
 }
@@ -267,6 +269,7 @@ void park(int i, Target app, HMONITOR monitor, bool, bool buttonDrag=false) {
         if (other.app.hwnd == app.hwnd) other={};
     s = {};
     s.app = app;
+    queueTray();
     s.monitor = monitor;
     if (IsZoomed(app.hwnd)||IsIconic(app.hwnd)) ShowWindowAsync(app.hwnd,SW_SHOWNORMAL);
     s.phase = Phase::preparing;
@@ -420,13 +423,19 @@ HICON makeIcon() {
 }
 
 unsigned trayAttempts;
+void formatTray(wchar_t (&text)[128]);
+bool trayPending;
+void queueTray() {
+    if (!testing && !benchmark && tray.hWnd && !trayPending)
+        trayPending=PostMessageW(host,WM_APP+13,0,0)!=FALSE;
+}
 void addTray() {
     tray.cbSize = sizeof tray;
     tray.hWnd = host;
     tray.uID = 1;
     tray.uFlags = NIF_MESSAGE|NIF_ICON|NIF_TIP;
     tray.uCallbackMessage = trayMessage;
-    lstrcpynW(tray.szTip,L"Preme Native  •  Ctrl+Alt+1–4   |   Restore all: Ctrl+Alt+0",128);
+    formatTray(tray.szTip);
     bool added=Shell_NotifyIconW(NIM_ADD,&tray) || Shell_NotifyIconW(NIM_MODIFY,&tray);
     if (added && trayReady(host)) {
         KillTimer(host,4);
@@ -638,6 +647,26 @@ LRESULT CALLBACK panelProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
 
 #include "guard.h"
 #include "desk.h"
+
+void formatTray(wchar_t (&text)[128]) {
+    int count=0;
+    for(auto& s:slots) if(s.app.hwnd) ++count;
+    wchar_t delay[48]{};
+    guard::delayText(delay);
+    swprintf_s(text,L"Preme Native  ·  %s\n%d of 4 corners occupied\nScreenGuard  ·  %s%s",
+        paused?L"Gestures paused":legacy?L"Legacy Preme active":L"Running",count,
+        guard::preview?L"Preview":guard::active?L"Blackout":guard::enabled?delay:L"Off",
+        guard::enabled && guard::quiet()?L"  ·  Quiet hours":L"");
+}
+void syncTray() {
+    trayPending=false;
+    wchar_t text[128]{};
+    formatTray(text);
+    if(!lstrcmpW(text,tray.szTip))return;
+    lstrcpyW(tray.szTip,text);
+    tray.uFlags=NIF_TIP;
+    if(!Shell_NotifyIconW(NIM_MODIFY,&tray))SetTimer(host,4,1000,nullptr);
+}
 void settings() {
     if (!promptText) {desk::show();return;}
     if (panel) { ShowWindow(panel,SW_RESTORE); SetForegroundWindow(panel); return; }
@@ -648,7 +677,7 @@ void settings() {
     GetMonitorInfoW(MonitorFromPoint(pt,MONITOR_DEFAULTTONEAREST),&mi);
     RECT a=mi.rcWork;
     DWORD style=WS_CAPTION|WS_SYSMENU|WS_CLIPCHILDREN;
-    panel=CreateWindowExW(WS_EX_COMPOSITED,L"PremeNativeSettings",title,style,a.left,a.top,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    panel=CreateWindowExW(0,L"PremeNativeSettings",title,style,a.left,a.top,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     if (!panel) return;
     RECT r{0,0,scale(panel,430),scale(panel,promptText?222:534)};
     AdjustWindowRectExForDpi(&r,style,FALSE,0,GetDpiForWindow(panel));
@@ -819,11 +848,12 @@ void input(LPARAM l) {
         return;
     }
     if (data.header.dwType!=RIM_TYPEMOUSE) return;
-    if (!buttons && interval==100 && (data.data.mouse.lLastX || data.data.mouse.lLastY)) watch(10);
+    if (buttons) return; // Ignore queued raw mouse packets after a blackout.
+    if (interval==100 && (data.data.mouse.lLastX || data.data.mouse.lLastY)) watch(10);
     if (benchmark || legacy) return;
     auto flags=data.data.mouse.usButtonFlags;
     if (!flags) return;
-    if (!buttons && (flags&(RI_MOUSE_LEFT_BUTTON_UP|RI_MOUSE_LEFT_BUTTON_DOWN))) {
+    if (flags&(RI_MOUSE_LEFT_BUTTON_UP|RI_MOUSE_LEFT_BUTTON_DOWN)) {
         POINT pt{};
         if (GetCursorPos(&pt)) {
             if (flags&RI_MOUSE_LEFT_BUTTON_DOWN) startPress(pt);
@@ -836,14 +866,42 @@ void input(LPARAM l) {
     if (!GetCursorPos(&p)) return;
     mouseAction(p,flags,short(data.data.mouse.usButtonData));
 }
+// Use the system media-key path so volume follows the active playback device.
+// Accumulate precision-wheel fragments and bound large synthetic bursts.
+int volumeSteps(short delta,ULONGLONG now) {
+    static int remainder;
+    static ULONGLONG last;
+    if(now-last>400 || (delta>0 && remainder<0) || (delta<0 && remainder>0)) remainder=0;
+    last=now;
+    remainder+=delta;
+    int steps=remainder/WHEEL_DELTA;
+    remainder%=WHEEL_DELTA;
+    return steps>5?5:steps< -5?-5:steps;
+}
+void adjustVolume(short delta) {
+    int steps=volumeSteps(delta,GetTickCount64());
+    if(!steps)return;
+    INPUT keys[10]{};
+    UINT n=UINT(abs(steps))*2;
+    for(UINT i=0;i<n;++i){
+        keys[i].type=INPUT_KEYBOARD;
+        keys[i].ki.wVk=steps>0?VK_VOLUME_UP:VK_VOLUME_DOWN;
+        keys[i].ki.dwFlags=KEYEVENTF_EXTENDEDKEY|(i%2?KEYEVENTF_KEYUP:0);
+    }
+    UINT sent=SendInput(n,keys,sizeof(INPUT));
+    if(sent!=n) {
+        DWORD error=GetLastError();
+        if(sent%2) SendInput(1,&keys[1],sizeof(INPUT));
+        diagnostic("volume input blocked",error);
+    }
+}
 void mouseAction(POINT p,USHORT flags,short delta) {
     HWND h=GetAncestor(WindowFromPoint(p),GA_ROOT);
     wchar_t cls[64]{};
     GetClassNameW(h,cls,64);
     if (!lstrcmpW(cls,L"Shell_TrayWnd") || !lstrcmpW(cls,L"Shell_SecondaryTrayWnd")) {
         if ((flags&RI_MOUSE_WHEEL) && enabled[Volume]) {
-            int command=delta>0?APPCOMMAND_VOLUME_UP:APPCOMMAND_VOLUME_DOWN;
-            PostMessageW(GetShellWindow(),WM_APPCOMMAND,reinterpret_cast<WPARAM>(host),MAKELPARAM(0,command));
+            if(allowed(h,Volume))adjustVolume(delta);
         }
         if ((flags&RI_MOUSE_RIGHT_BUTTON_UP) && enabled[CursorUp] && !(GetAsyncKeyState(VK_SHIFT)&0x8000)) {
             taskPoint=p;
@@ -992,7 +1050,7 @@ void menu(HWND target) {
     if (id == 7) { DestroyWindow(host);return; }
     if (id == 8 && foreground.valid()) pin(foreground.hwnd);
     if (id == 9) ::settings();
-    if (id == 45) guard::toggleShield();
+    if (id == 45) {guard::toggleShield();return;}
     if (id == 46) guard::begin();
     if (id == 43) editRules();
     if (id == 44) loadRules();
@@ -1011,6 +1069,7 @@ void menu(HWND target) {
 LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
     if (taskbarCreated && msg == taskbarCreated) { addTray(); return 0; }
     switch (msg) {
+    case WM_APP+13: syncTray();return 0;
     case frameEvent:
         framePending=false;
         tick();
@@ -1032,13 +1091,14 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         if (w==20) {guard::idle();return 0;}
         if (w==21) {guard::tickGuard();return 0;}
         if (w==24) {guard::arrows(false);return 0;}
-        if (w==11) { if(!guard::active) hotCorner(); return 0; }
+        if (w==11) {hotCorner();return 0;}
         if (w==12) { sendPending(); return 0; }
         if (w==6) { KillTimer(host,6); verifyPin(); return 0; }
         if (w==4) { addTray(); return 0; }
         if (w==5 && !legacyRunning()) {
             KillTimer(host,5);
             legacy=false;
+            queueTray();
             loadRules();
             inputSettings();
             if (panel) InvalidateRect(panel,nullptr,FALSE);
@@ -1105,7 +1165,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
     case WM_DISPLAYCHANGE: if(guard::active) guard::clear(); for (auto& s:slots) releaseSlot(s); return 0;
     case WM_HOTKEY: {
         if (benchmark) return 0;
-        if (w==59) {if(guard::active) guard::wake();guard::toggleShield();return 0;}
+        if (w==59) {guard::toggleShield();return 0;}
         if ((w==60 || w==61) && guard::keysUntil) {
             guard::saveDelay(int(guard::delay)+(w==60?-15:15));
             guard::arrows(true);
@@ -1132,7 +1192,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         if (h==host) {
             guard::clear();
             if(desk::window) DestroyWindow(desk::window);
-            if (feedback) DestroyWindow(feedback);
+            dismissTip();
             if (panel) DestroyWindow(panel);
             if (events) UnhookWinEvent(events);
             if (buttons) UnhookWindowsHookEx(buttons);
@@ -1194,6 +1254,8 @@ bool darkPaint(HWND ui) {
 
 int selfTest(HINSTANCE inst) {
     testing = true;
+    if(volumeSteps(40,1000) || volumeSteps(80,1010)!=1 || volumeSteps(-240,1040)!=-2 ||
+        volumeSteps(10,1050) || volumeSteps(110,2000) || volumeSteps(-120,2020)!=-1)return 96;
     slots[0]=slots[1]=slots[2]=slots[3]={};
     HWND ui=CreateWindowExW(0,L"PremeNativeSettings",title,WS_POPUP,0,0,430,534,nullptr,nullptr,inst,nullptr);
     if (!ui || !GetDlgItem(ui,Count)) return 75;
@@ -1389,7 +1451,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int) {
     tray.hIcon=static_cast<HICON>(LoadImageW(inst,MAKEINTRESOURCEW(1),IMAGE_ICON,
         GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),0));
     if(!tray.hIcon)tray.hIcon=makeIcon();
-    if (!benchmark) {diagnostic("startup");addTray();guard::startup();}
+    if (!benchmark) {diagnostic("startup");addTray();guard::startup();queueTray();}
     if (legacy) SetTimer(host,5,10000,nullptr);
     bool missing = false;
     for (int i=0;!benchmark && i<=4;++i) {

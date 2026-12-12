@@ -3,6 +3,9 @@
 HWND feedback;
 ULONGLONG feedbackStart;
 bool reducedMotion;
+void dismissTip() {
+    if (feedback) DestroyWindow(feedback);
+}
 void motionPreference() {
     BOOL enabled=TRUE;
     reducedMotion=SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&enabled,0) && !enabled;
@@ -45,23 +48,24 @@ LRESULT CALLBACK feedbackProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         return 0;
     }
     case WM_TIMER: {
+        if (w!=1 || h!=feedback) return 0;
         auto age=GetTickCount64()-feedbackStart;
         if (age>=1050) {DestroyWindow(h);return 0;}
         if (reducedMotion || (age>=83 && age<880)) {
             SetLayeredWindowAttributes(h,0,248,LWA_ALPHA);
-            SetTimer(h,1,UINT((reducedMotion?1050:880)-age),nullptr);
+            if (!SetTimer(h,1,UINT((reducedMotion?1050:880)-age),nullptr)) DestroyWindow(h);
         } else {
             SetLayeredWindowAttributes(h,0,BYTE(age<83?32+age*216/83:(1050-age)*248/170),LWA_ALPHA);
-            SetTimer(h,1,16,nullptr);
+            if (!SetTimer(h,1,16,nullptr)) DestroyWindow(h);
         }
         return 0;
     }
-    case WM_DESTROY: feedback=nullptr;return 0;
+    case WM_DESTROY: KillTimer(h,1);if (feedback==h) feedback=nullptr;return 0;
     }
     return DefWindowProcW(h,msg,w,l);
 }
 void statusTip(const wchar_t* label) {
-    if (feedback) DestroyWindow(feedback);
+    dismissTip();
     POINT p{};
     MONITORINFO mi{};
     mi.cbSize=sizeof mi;
@@ -81,5 +85,8 @@ void statusTip(const wchar_t* label) {
     if (!SetWindowRgn(feedback,region,FALSE)) DeleteObject(region);
     feedbackStart=GetTickCount64();
     SendMessageW(feedback,WM_TIMER,1,0);
-    ShowWindow(feedback,SW_SHOWNOACTIVATE);
+    if(feedback) {
+        ShowWindow(feedback,SW_SHOWNOACTIVATE);
+        UpdateWindow(feedback);
+    }
 }

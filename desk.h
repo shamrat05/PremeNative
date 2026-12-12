@@ -138,7 +138,7 @@ void command(int i) {
     if (i<0) {page=i+90;build();return;}
     if (page==0) toggle(i);
     else if (page==1) switch(i) {
-        case 0:guard::toggleShield();break;
+        case 0:guard::toggleShield(false);return;
         case 1:guard::saveDelay(guard::delay>=7200?5:int(guard::delay)+5);break;
         case 2:guard::begin(true);break;
         case 3:guard::begin();break;
@@ -237,7 +237,8 @@ void show() {
     GetMonitorInfoW(MonitorFromPoint(p,MONITOR_DEFAULTTONEAREST),&mi);
     auto a=mi.rcWork;
     DWORD style=WS_CAPTION|WS_SYSMENU|WS_CLIPCHILDREN;
-    HWND h=CreateWindowExW(WS_EX_COMPOSITED,L"PremeDesk",title,style,a.left,a.top,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    // Composited child repaints can keep WM_PAINT pending and starve timers.
+    HWND h=CreateWindowExW(0,L"PremeDesk",title,style,a.left,a.top,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     if(!h)return;
     RECT r{0,0,px(542),px(580)};
     AdjustWindowRectExForDpi(&r,style,FALSE,0,GetDpiForWindow(h));
@@ -247,5 +248,6 @@ void show() {
 }
 }
 void guard::refresh() {
+    queueTray();
     if (desk::window) RedrawWindow(desk::window,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
 }

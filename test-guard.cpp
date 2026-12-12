@@ -51,7 +51,11 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
         auto end=GetTickCount64()+ms;
         do {
             MSG msg{};
-            while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
+            for(int n=0;n<100 && PeekMessageW(&msg,nullptr,0,0,PM_REMOVE);++n) {
+                if(desk::window && IsDialogMessageW(desk::window,&msg))continue;
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
             Sleep(10);
         }while(GetTickCount64()<end);
     };
@@ -63,6 +67,24 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
         if(desk::page!=i || !capture(desk::window,images[i])) return 10+i;
     }
     desk::command(-89);
+    for(int i=0;i<100;++i) {
+        SendDlgItemMessageW(desk::window,100,BM_CLICK,0,0);
+        if(guard::enabled!=bool(i%2) || feedback || guard::keysUntil)return 38;
+    }
+    wchar_t hover[128]{};
+    formatTray(hover);
+    if(!wcsstr(hover,L"1 min 35 sec"))return 39;
+    guard::toggleShield();
+    if(!feedback || guard::enabled)return 40;
+    pump(1350);
+    if(feedback || GetQueueStatus(QS_PAINT)>>16)return 41;
+    guard::toggleShield();
+    if(!guard::enabled || !feedback)return 42;
+    SendDlgItemMessageW(desk::window,100,BM_CLICK,0,0);
+    if(feedback || guard::enabled || guard::keysUntil)return 43;
+    formatTray(hover);
+    if(!wcsstr(hover,L"Off"))return 44;
+    SendDlgItemMessageW(desk::window,100,BM_CLICK,0,0);
     desk::command(7);
     if(desk::page!=3)return 24;
     desk::command(0);
@@ -135,6 +157,10 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
         guard::tickGuard();
         if(guard::active || guard::curtain)return 37;
     }
+    guard::begin(true);
+    guard::toggleShield(false);
+    guard::tickGuard();
+    if(guard::active || guard::curtain || feedback || guard::enabled || guard::keysUntil)return 45;
     DestroyWindow(host);
     Gdiplus::GdiplusShutdown(token);
     CoUninitialize();

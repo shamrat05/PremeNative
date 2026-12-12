@@ -40,16 +40,18 @@ Hold still on an empty part of the title bar for about half a second. A small la
 | Place two windows side by side | Drag Maximize left or right. A diagonal drag selects a quarter. |
 | Close a window | Middle-click its title bar. Double Escape is optional. |
 | Minimize or maximize | Enable title bar scrolling, then scroll down or up. |
-| Change volume | Scroll over the taskbar. |
+| Change volume | Turn on **Taskbar volume** under Windows, then scroll over the taskbar. Precision wheels accumulate small movements into steps. |
 | Find window actions | Right-click Close or the Preme Native tray icon. |
 
 ## Give an OLED display a break
+
+Hover over the tray icon to check how many corners are occupied, whether gestures are paused and when ScreenGuard will start.
 
 Open **ScreenGuard** and choose **Preview blackout**. The preview returns automatically. Once enabled, ScreenGuard waits for your chosen idle delay, fades the desktop to black and briefly shows the time and battery level when available. The text shifts slightly before it disappears.
 
 [![ScreenGuard blackout with a clock, remaining battery and a tip for adjusting the delay](screens/blackout.png)](screens/blackout.png)
 
-- **Ctrl + Space** switches ScreenGuard on or off. When you switch it on, use the left or right arrow within three seconds to change the delay by 15 seconds.
+- The settings switch updates in place. **Ctrl + Space** switches ScreenGuard on or off with a brief confirmation. When you use the shortcut to turn it on, use the left or right arrow within three seconds to change the delay by 15 seconds.
 - Click, tap or press a hardware key to return. Turn on **Wake on touchpad or mouse movement** to wake with a short glide. A resting finger may send no movement. **Ctrl + Alt + 0** also clears the overlay and returns parked windows.
 - **Use Win + L for privacy.** ScreenGuard leaves your session unlocked. A wake key can reach the active application. Windows still controls sleep.
 
@@ -133,7 +135,7 @@ $run.ExitCode
 
 Exit code 0 indicates success. Use `--test` for one round or `--soak` for 250. The tests create temporary windows and exercise pinning, slot replacement, positioning and saved origin recovery. They check sustained GDI and USER growth and skip animations. Use `--benchmark` and `--benchmark-parked` for short samples without live gesture hooks.
 
-Run `./test-install.ps1` to test updates and rollback in an isolated folder. Compile the separate test sources with the compiler and library flags from build.ps1. Add `-lgdiplus` for test-guard.cpp. Run it in an unlocked session to exercise the interface, save screenshots and briefly fade the display. Name the rules test `preme-rules.exe`. Run the controls test visibly with both wheel actions and middle close enabled.
+Run `./test-install.ps1` to test updates and rollback in an isolated folder. Compile the separate test sources with the compiler and library flags from build.ps1. Add `-lgdiplus` for test-guard.cpp. Run it in an unlocked session to exercise the interface, repeat the ScreenGuard switch 100 times, verify status dismissal with settings open, save screenshots and briefly fade the display. Name the rules test `preme-rules.exe`. Run the controls test visibly with both wheel actions and middle close enabled.
 
 For Windows Terminal, open a disposable window with the fixed title `PremeParkingFixture`, then pass its decimal HWND and `--terminal --throws` to the ChatGPT test executable. The optional ChatGPT test takes a restored ChatGPT window’s decimal HWND and `--throws` or `--hold`. Empty all four slots first. These tests move the pointer and send real input. Leave the mouse alone until they finish.
 

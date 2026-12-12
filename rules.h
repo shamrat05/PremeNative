@@ -100,6 +100,7 @@ void endPeek() {
 void pauseGestures() {
     endPeek();
     paused=!paused;
+    guard::refresh();
     releaseModifiers();
     drag={};press={};middle={};
     KillTimer(host,12);
@@ -180,7 +181,7 @@ void hotCorner() {
     static int last=-1;
     static ULONGLONG since;
     POINT pt{};
-    bool ready=!paused && !inMenu && !legacy && GetCursorPos(&pt);
+    bool ready=!guard::active && !paused && !inMenu && !legacy && GetCursorPos(&pt);
     auto monitor=MonitorFromPoint(pt,MONITOR_DEFAULTTONEAREST);
     int i=ready?corner(pt,monitor,5):-1;
     if (i!=last) endPeek();
