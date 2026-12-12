@@ -64,8 +64,10 @@ LRESULT CALLBACK feedbackProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
     }
     return DefWindowProcW(h,msg,w,l);
 }
+namespace guard { extern bool active; }
 void statusTip(const wchar_t* label) {
     dismissTip();
+    if(guard::active)return;
     POINT p{};
     MONITORINFO mi{};
     mi.cbSize=sizeof mi;

@@ -20,12 +20,12 @@ struct Scroll {
         int dx=left.x-a.x+right.x-b.x,dy1=a.y-left.y,dy2=b.y-right.y;
         if(locked)return 0;
         if(!started && abs(dx)<24 && abs(dy1+dy2)<24)return 0;
-        if(!started && (abs(dx)>=abs(dy1+dy2) || dy1*dy2<=0)) {
+        if(!started && (abs(dx)>=abs(dy1+dy2) || static_cast<long long>(dy1)*dy2<=0)) {
             locked=true;return 0;
         }
         a=left;b=right;
         started=true;
-        if(abs(dx)>abs(dy1+dy2) || dy1*dy2<0)return 0;
+        if(abs(dx)>abs(dy1+dy2) || static_cast<long long>(dy1)*dy2<0)return 0;
         int dy=dy1+dy2;
         if((dy<0 && carry>0)||(dy>0 && carry<0))carry=0;
         carry+=dy;
@@ -104,7 +104,7 @@ struct Reader {
         };
         ULONG total=0;
         if(!value(13,0,0x54,total))return;
-        if(now-last>160)reset();
+        if(now-last>160 || (!total && !pending))reset();
         last=now;
         // In hybrid reports only the first packet carries the contact count.
         if(total) {
@@ -119,7 +119,7 @@ struct Reader {
             bool down=false;
             for(ULONG j=0;j<n;++j) if(flags[j]==0x42)down=true;
             if(!down || !value(13,link,0x51,id) || !value(1,link,0x30,x) || !value(1,link,0x31,y)
-                || x>1000000 || y>ULONG(height)){reset();return;}
+                || x>1000000 || x>ULONG(height)*16 || y>ULONG(height)){reset();return;}
             pair[used++]={id,MulDiv(int(x),1000,height),MulDiv(int(y),1000,height)};
             if(--pending==0) {
                 if(pair[0].id==pair[1].id){reset();return;}

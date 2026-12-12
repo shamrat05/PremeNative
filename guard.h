@@ -15,8 +15,27 @@ bool quiet() {
     GetLocalTime(&local);
     return inRange(local.wHour,fromHour,toHour);
 }
+// SetCursor is scoped to our window. Never change the system cursor scheme
+// or the ShowCursor display count. A stationary pointer may get no WM_SETCURSOR.
+bool ownsPointer() {
+    POINT pt{};
+    return curtain && GetCursorPos(&pt) && WindowFromPoint(pt)==curtain;
+}
+void hidePointer() {
+    if(ownsPointer())SetCursor(nullptr);
+}
+HWINEVENTHOOK appearances,orderChanges;
+bool checkQueued;
+ULONGLONG lastRaise;
+constexpr UINT checkCover=WM_APP+16;
+void CALLBACK changed(HWINEVENTHOOK,DWORD event,HWND h,LONG object,LONG child,DWORD,DWORD) {
+    if(!curtain || waking || checkQueued || h==curtain || child!=CHILDID_SELF ||
+       (object!=OBJID_WINDOW && object!=OBJID_CURSOR &&
+          !(event==EVENT_OBJECT_REORDER && h==GetDesktopWindow())))return;
+    checkQueued=PostMessageW(curtain,checkCover,0,0)!=FALSE;
+}
 void cover() {
-    if (!curtain || waking || !quiet()) return;
+    if (!curtain || waking) return;
     RECT bounds{};
     if (!GetWindowRect(curtain,&bounds)) return;
     HWND above=curtain;
@@ -24,15 +43,17 @@ void cover() {
         RECT r{},overlap{};
         if (!IsWindowVisible(above) || IsIconic(above) || !GetWindowRect(above,&r) ||
             !IntersectRect(&overlap,&bounds,&r)) continue;
-        MONITORINFO mi{};
-        mi.cbSize=sizeof mi;
-        if (!GetMonitorInfoW(MonitorFromWindow(above,MONITOR_DEFAULTTONEAREST),&mi) ||
-            r.left>mi.rcMonitor.left || r.top>mi.rcMonitor.top || r.right<mi.rcMonitor.right || r.bottom<mi.rcMonitor.bottom) continue;
         DWORD cloaked=0;
         if (SUCCEEDED(DwmGetWindowAttribute(above,DWMWA_CLOAKED,&cloaked,sizeof cloaked)) && cloaked) continue;
-        SetWindowPos(curtain,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER);
+        // Bound retries if a protected system surface cannot be covered.
+        auto now=GetTickCount64();
+        if(!lastRaise || now-lastRaise>=100) {
+            lastRaise=now;
+            SetWindowPos(curtain,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER);
+        } else SetTimer(curtain,34,110,nullptr);
         break;
     }
+    hidePointer();
 }
 DWORD delay=120,tips=0;
 
@@ -97,7 +118,17 @@ void input(bool on) {
 }
 void clear() {
     KillTimer(host,21);
-    if (curtain) {KillTimer(curtain,33);DestroyWindow(curtain);}
+    if(appearances)UnhookWinEvent(appearances);
+    if(orderChanges)UnhookWinEvent(orderChanges);
+    appearances=orderChanges=nullptr;
+    checkQueued=false;
+    lastRaise=0;
+    if (curtain) {
+        KillTimer(curtain,33);
+        KillTimer(curtain,34);
+        if(ownsPointer())SetCursor(LoadCursorW(nullptr,MAKEINTRESOURCEW(32512)));
+        DestroyWindow(curtain);
+    }
     curtain=nullptr;
     if (active) input(false);
     active=waking=preview=false;
@@ -107,6 +138,15 @@ void clear() {
     fullSince=0;
     quietUntil=GetTickCount64()+delay*1000ULL;
     arrows(false);
+}
+void resize() {
+    if(!curtain)return;
+    int w=GetSystemMetrics(SM_CXVIRTUALSCREEN),h=GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    if(w>0 && h>0 && SetWindowPos(curtain,HWND_TOPMOST,GetSystemMetrics(SM_XVIRTUALSCREEN),
+        GetSystemMetrics(SM_YVIRTUALSCREEN),w,h,SWP_NOACTIVATE|SWP_NOOWNERZORDER)) {
+        InvalidateRect(curtain,nullptr,FALSE);
+        cover();
+    }
 }
 void wake() {
     if (!active || waking) return;
@@ -178,6 +218,8 @@ void render(HDC dc,RECT area,bool tip,ULONGLONG seconds) {
     RestoreDC(dc,save);
 }
 LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
+    if (msg==checkCover) {checkQueued=false;cover();return 0;}
+    if (msg==WM_TIMER && w==34) {KillTimer(h,34);cover();return 0;}
     if (msg==WM_ERASEBKGND) return 1;
     if (msg==WM_SETCURSOR) {SetCursor(nullptr);return TRUE;}
     if (msg==WM_MOUSEACTIVATE) return MA_NOACTIVATE;
@@ -186,6 +228,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
     }
     if (msg==WM_TIMER && w==33) {
         if (preview && GetTickCount64()-began>6500) clear();
+        else cover();
         return 0;
     }
     if (msg==WM_CLOSE) {clear();return 0;}
@@ -226,12 +269,19 @@ void begin(bool test=false) {
     alpha=0;fullSince=0;stopPrompt();
     arrows(false);
     input(true);
-    SetLayeredWindowAttributes(curtain,0,0,LWA_ALPHA);
+    // Fully transparent layered windows pass hits through. Start at one
+    // alpha unit so Explorer hands us the cursor even if it never moves.
+    if(!SetLayeredWindowAttributes(curtain,0,1,LWA_ALPHA)){clear();return;}
     ShowWindow(curtain,SW_SHOWNOACTIVATE);
     UpdateWindow(curtain);
+    hidePointer();
     began=GetTickCount64();
-    if (!SetTimer(host,21,16,nullptr)) clear();
-    else if(test) SetTimer(curtain,33,1000,nullptr);
+    if (!SetTimer(host,21,16,nullptr)) {clear();return;}
+    // Watch only while covered. Manual blackout also works with idle mode off.
+    constexpr DWORD flags=WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS;
+    appearances=SetWinEventHook(EVENT_OBJECT_SHOW,EVENT_OBJECT_SHOW,nullptr,changed,0,0,flags);
+    orderChanges=SetWinEventHook(EVENT_OBJECT_REORDER,EVENT_OBJECT_REORDER,nullptr,changed,0,0,flags);
+    if(test || !enabled) SetTimer(curtain,33,1000,nullptr);
 }
 void tickGuard() {
     if (!active || !curtain) return;
@@ -252,7 +302,8 @@ void tickGuard() {
     if (t>1 || reducedMotion) t=1;
     double k=t*t*(3-2*t);
     alpha=waking?startAlpha*(1-k):k;
-    if (!SetLayeredWindowAttributes(curtain,0,BYTE(alpha*255),LWA_ALPHA)) {clear();return;}
+    BYTE opacity=BYTE(alpha*255);
+    if (!SetLayeredWindowAttributes(curtain,0,opacity?opacity:1,LWA_ALPHA)) {clear();return;}
     if (t<1) return;
     if (waking) {
         bool show=wakeLabel && !preview && enabled;
@@ -260,6 +311,7 @@ void tickGuard() {
         if (show) statusTip(L"ScreenGuard awake");
     } else {
         fullSince=now;
+        cover();
         if (quiet()) {KillTimer(host,21);InvalidateRect(curtain,nullptr,FALSE);return;}
         if (tips<10) arrows(true);
         InvalidateRect(curtain,nullptr,FALSE);
@@ -270,7 +322,7 @@ void idle() {
     static bool wasQuiet=false;
     bool nowQuiet=quiet();
     if(wasQuiet!=nowQuiet) {wasQuiet=nowQuiet;queueTray();}
-    if (active) {cover();return;}
+    if (active) {if(!preview)cover();return;}
     if (!enabled || inMenu || GetTickCount64()<quietUntil) return;
     LASTINPUTINFO inputInfo{sizeof(LASTINPUTINFO),0};
     if (GetLastInputInfo(&inputInfo) && DWORD(GetTickCount()-inputInfo.dwTime)>=delay*1000) begin();

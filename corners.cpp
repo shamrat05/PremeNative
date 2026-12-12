@@ -30,7 +30,7 @@ const FeatureInfo features[Count] = {
     {L"PositionWindowsINI", L"Drag maximize button to position",true},
     {L"WheelWindowDownINI", L"Scroll down to restore or minimize",false},
     {L"WheelToMaximizeINI", L"Scroll up to restore or maximize",false},
-    {L"WheelTskBarVolINI", L"Scroll empty taskbar space for volume",true},
+    {L"WheelTskBarVolINI", L"Volume on taskbar gaps and tray",true},
     {L"VisibleOpINI", L"Right-click close button for actions",true},
     {L"CursorUpINI", L"Move pointer toward taskbar menu",true},
     {L"EscEscINI", L"Double Escape to close a window",false}
@@ -92,10 +92,22 @@ struct Target {
         return (style&WS_MINIMIZEBOX) || (!(ex&WS_EX_NOACTIVATE) && (!GetWindow(h,GW_OWNER) || (ex&WS_EX_APPWINDOW)) &&
             ((style&WS_THICKFRAME) || ((ex&WS_EX_APPWINDOW) && (style&WS_CAPTION))));
     }
+    static bool pinnable(HWND h) {
+        if ((GetWindowLongPtrW(h,GWL_STYLE)&WS_CHILD) ||
+            (!testing && (GetWindowLongPtrW(h,GWL_EXSTYLE)&WS_EX_NOACTIVATE))) return false;
+        wchar_t cls[96]{};
+        if (!GetClassNameW(h,cls,96)) return false;
+        for (auto name:{L"Shell_TrayWnd",L"Shell_SecondaryTrayWnd",L"Progman",L"WorkerW",
+                L"NotifyIconOverflowWindow",L"TopLevelWindowForOverflowXamlIsland",
+                L"#32768",L"tooltips_class32",L"ComboLBox",L"TaskListThumbnailWnd",
+                L"XamlExplorerHostIslandWindow",L"MultitaskingViewFrame"})
+            if (!lstrcmpiW(cls,name)) return false;
+        return true;
+    }
     bool capture(HWND h, bool inspectMinimized = false, bool forPin = false) {
         if (!h || GetAncestor(h, GA_ROOT) != h || !IsWindowVisible(h) ||
             !IsWindowEnabled(h) || (!inspectMinimized && IsIconic(h)) || h == GetShellWindow() ||
-            (forPin ? !(GetWindowLongPtrW(h,GWL_STYLE)&WS_CAPTION) : !parkable(h))) return false;
+            (forPin ? !pinnable(h) : !parkable(h))) return false;
         DWORD cloak = 0;
         DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloak, sizeof cloak);
         if (cloak || IsHungAppWindow(h)) return false;
@@ -132,8 +144,22 @@ Target drag;
 POINT start;
 RECT startRect;
 HWND lastApp;
+Target lastPinApp;
+Target pinCandidate(HWND target=nullptr) {
+    Target app;
+    HWND h=target?target:GetForegroundWindow();
+    if (app.capture(h,false,true)) return app;
+    // Only a shell or Preme activation may fall back to the previous app.
+    DWORD pid=0;
+    GetWindowThreadProcessId(h,&pid);
+    if (!target && (!h || !Target::pinnable(h) || pid==GetCurrentProcessId()) &&
+        lastPinApp.valid() && app.capture(lastPinApp.hwnd,false,true)) return app;
+    return {};
+}
 
 void CALLBACK activated(HWINEVENTHOOK,DWORD,HWND h,LONG,LONG,DWORD,DWORD) {
+    Target app;
+    if (app.capture(h,false,true)) lastPinApp=app;
     if (h && (GetWindowLongPtrW(h,GWL_STYLE)&WS_MINIMIZEBOX) &&
         !(GetWindowLongPtrW(h,GWL_EXSTYLE)&WS_EX_TOOLWINDOW)) lastApp=h;
 }
@@ -187,10 +213,13 @@ void clearOrigin(HWND h) {
     RemovePropW(h,originProp);
 }
 bool remember(const Target& app) {
-    auto x=DWORD(app.initial.left), y=DWORD(app.initial.top);
+    bool maximized=app.placement.showCmd==SW_SHOWMAXIMIZED;
+    const RECT& origin=maximized?app.placement.rcNormalPosition:app.initial;
+    auto x=DWORD(origin.left), y=DWORD(origin.top);
     ULONG_PTR packed=(ULONG_PTR(y)<<32)|x;
     // Store zero separately since a null property looks absent.
-    ULONG_PTR state=app.placement.showCmd==SW_SHOWMAXIMIZED?2:1;
+    // Bit 3 marks workspace coordinates. Older entries use screen coordinates.
+    ULONG_PTR state=maximized?10:1;
     if (!packed) {packed=1;state|=4;}
     if (!SetPropW(app.hwnd,originProp,reinterpret_cast<HANDLE>(packed))) return false;
     if (SetPropW(app.hwnd,stateProp,reinterpret_cast<HANDLE>(state))) return true;
@@ -200,8 +229,20 @@ bool remember(const Target& app) {
 BOOL CALLBACK recover(HWND h,LPARAM) {
     auto state=reinterpret_cast<ULONG_PTR>(GetPropW(h,stateProp));
     auto packed=reinterpret_cast<ULONG_PTR>(GetPropW(h,originProp));
-    if (!packed || (state!=1 && state!=2 && state!=5 && state!=6)) return TRUE;
+    if (!packed || (state!=1 && state!=2 && state!=5 && state!=6 && state!=10 && state!=14)) return TRUE;
     if (state&4) packed=0;
+    if(state&8) {
+        WINDOWPLACEMENT placement{};
+        placement.length=sizeof placement;
+        if(GetWindowPlacement(h,&placement)) {
+            auto& r=placement.rcNormalPosition;
+            OffsetRect(&r,LONG(packed)-r.left,LONG(packed>>32)-r.top);
+            placement.showCmd=IsWindowVisible(h)?SW_SHOWMAXIMIZED:SW_HIDE;
+            placement.flags=WPF_ASYNCWINDOWPLACEMENT;
+            if(SetWindowPlacement(h,&placement))clearOrigin(h);
+        }
+        return TRUE;
+    }
     if (SetWindowPos(h,nullptr,LONG(packed),LONG(packed>>32),0,0,
         SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOSIZE|SWP_ASYNCWINDOWPOS)) {
         if ((state&2) && IsWindowVisible(h)) ShowWindowAsync(h,SW_MAXIMIZE);
@@ -214,27 +255,31 @@ void discard(Slot& s) {
     if (s.app.valid()) clearOrigin(s.app.hwnd);
     s={};
 }
+void releaseSlot(Slot& slot);
 bool occupied(Slot& s) {
     if (!s.app.hwnd) return false;
     if (!s.app.valid()) {discard(s);return false;}
     if (!IsWindowVisible(s.app.hwnd)) {
-        const auto r=s.app.initial;
-        SetWindowPos(s.app.hwnd,nullptr,r.left,r.top,0,0,
-            SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_ASYNCWINDOWPOS);
-        discard(s);
+        releaseSlot(s);
         return false;
     }
     return true;
 }
 
 void releaseSlot(Slot& slot) {
-    Slot old=slot;
-    discard(slot);
-    if (!old.app.valid() || !IsWindowVisible(old.app.hwnd)) return;
-    HWND h=old.app.hwnd;
-    auto p=old.app.placement;
+    Target old=slot.app;
+    if(!old.valid()){discard(slot);return;}
+    auto p=old.placement;
     p.flags=WPF_ASYNCWINDOWPLACEMENT;
-    SetWindowPlacement(h,&p);
+    if (!IsWindowVisible(old.hwnd))p.showCmd=SW_HIDE;
+    if(SetWindowPlacement(old.hwnd,&p))discard(slot);
+    else {
+        // Keep the recovery properties on a surviving window if the app
+        // refused the restore. A subsequent launch can still recover it.
+        if(!testing && old.valid())diagnostic("restore placement",GetLastError());
+        slot={};
+        queueTray();
+    }
 }
 
 void restore(Slot& s) {
@@ -277,10 +322,44 @@ void park(int i, Target app, HMONITOR monitor, bool, bool buttonDrag=false) {
     s.app = app;
     queueTray();
     s.monitor = monitor;
-    if (IsZoomed(app.hwnd)||IsIconic(app.hwnd)) ShowWindowAsync(app.hwnd,SW_SHOWNORMAL);
+    if ((IsZoomed(app.hwnd)||IsIconic(app.hwnd)) && !ShowWindowAsync(app.hwnd,SW_SHOWNORMAL)) {
+        releaseSlot(s);
+        return;
+    }
     s.phase = Phase::preparing;
     s.deadline = GetTickCount64()+1200;
     watch(10);
+}
+
+// Avoid parking an off-screen window on an adjoining monitor. If the
+// diagonal is occupied, slide along the free edge of the same monitor.
+struct ParkingSpace {
+    HMONITOR target;
+    RECT candidates[3];
+    bool blocked[3];
+    void exclude(const RECT& r) {
+        RECT overlap{};
+        for(int n=0;n<3;++n)
+            if(IntersectRect(&overlap,&candidates[n],&r))blocked[n]=true;
+    }
+};
+BOOL CALLBACK excludeScreen(HMONITOR m,HDC,LPRECT bounds,LPARAM context) {
+    auto& space=*reinterpret_cast<ParkingSpace*>(context);
+    if(m!=space.target)space.exclude(*bounds);
+    return TRUE;
+}
+bool fitCorner(Slot& s,LONG width,LONG height) {
+    if(GetSystemMetrics(SM_CMONITORS)<=1)return true;
+    ParkingSpace space{};
+    space.target=s.monitor;
+    POINT points[]={s.tucked,{s.shown.x,s.tucked.y},{s.tucked.x,s.shown.y}};
+    for(int n=0;n<3;++n) {
+        POINT p=points[n];
+        space.candidates[n]={p.x,p.y,p.x+width,p.y+height};
+    }
+    if(!EnumDisplayMonitors(nullptr,nullptr,excludeScreen,reinterpret_cast<LPARAM>(&space)))return false;
+    for(int n=0;n<3;++n)if(!space.blocked[n]){s.tucked=points[n];return true;}
+    return false;
 }
 
 void tick() {
@@ -325,6 +404,11 @@ void tick() {
             s.shown={i&1?a.right-w:a.left,i&2?a.bottom-height:a.top};
             if (height>a.bottom-a.top) s.shown.y=a.top;
             if (w>a.right-a.left) s.shown.x=a.left;
+            if(!fitCorner(s,w,height)) {
+                releaseSlot(s);
+                if(!testing && !benchmark)statusTip(L"Try an outside corner");
+                continue;
+            }
             s.hoverRect={i&1?x:b.left,i&2?y:b.top,
                          i&1?b.right:x+size,i&2?b.bottom:y+size};
             s.armed=cursor&&!PtInRect(&s.hoverRect,pt);
@@ -461,9 +545,84 @@ bool requestPin(HWND h,bool value) {
     if (GetWindowThreadProcessId(h,nullptr)!=GetCurrentThreadId()) flags|=SWP_ASYNCWINDOWPOS;
     return SetWindowPos(h,value?HWND_TOPMOST:HWND_NOTOPMOST,0,0,0,0,flags);
 }
+// Only the explicit tray action can request elevation. The child never
+// installs hooks, reads rules, touches startup or runs arbitrary commands.
+bool elevatedOwner(DWORD pid) {
+    HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);
+    if(!process)return false;
+    HANDLE owner=nullptr, current=nullptr;
+    alignas(TOKEN_USER) BYTE a[sizeof(TOKEN_USER)+SECURITY_MAX_SID_SIZE]{};
+    alignas(TOKEN_USER) BYTE b[sizeof(TOKEN_USER)+SECURITY_MAX_SID_SIZE]{};
+    DWORD size=0;
+    TOKEN_ELEVATION elevation{};
+    bool ok=OpenProcessToken(process,TOKEN_QUERY,&owner) &&
+        OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&current) &&
+        GetTokenInformation(owner,TokenElevation,&elevation,sizeof elevation,&size) && elevation.TokenIsElevated &&
+        GetTokenInformation(owner,TokenUser,a,sizeof a,&size) &&
+        GetTokenInformation(current,TokenUser,b,sizeof b,&size) &&
+        EqualSid(reinterpret_cast<TOKEN_USER*>(a)->User.Sid,reinterpret_cast<TOKEN_USER*>(b)->User.Sid);
+    if(current)CloseHandle(current);
+    if(owner)CloseHandle(owner);
+    CloseHandle(process);
+    return ok;
+}
+int pinOnce(const wchar_t* args) {
+    DWORD fields[4]{};
+    for(int i=0;i<4;++i) {
+        if(*args<L'0' || *args>L'9')return ERROR_INVALID_PARAMETER;
+        ULONGLONG n=0;
+        do {
+            n=n*10+(*args++-L'0');
+            if(n>MAXDWORD)return ERROR_INVALID_PARAMETER;
+        }while(*args>=L'0' && *args<=L'9');
+        fields[i]=DWORD(n);
+        if(*args++!=(i==3?0:L' '))return ERROR_INVALID_PARAMETER;
+    }
+    if(fields[3]>1 || !IsUserAnAdmin())return ERROR_ACCESS_DENIED;
+    Target app;
+    if(!app.capture(reinterpret_cast<HWND>(ULONG_PTR(fields[0])),false,true) || app.pid!=fields[1] || app.thread!=fields[2] ||
+       !elevatedOwner(app.pid) || !app.valid())return ERROR_ACCESS_DENIED;
+    bool desired=fields[3]!=0;
+    auto applied=[&]{return bool(GetWindowLongPtrW(app.hwnd,GWL_EXSTYLE)&WS_EX_TOPMOST)==desired;};
+    if(applied())return 0;
+    if(!requestPin(app.hwnd,desired))return ERROR_ACCESS_DENIED;
+    for(int i=0;i<30 && app.valid();++i) {
+        if(applied())return 0;
+        Sleep(20);
+    }
+    return ERROR_TIMEOUT;
+}
+struct PinJob { Target app; bool desired; HWND owner; } pinJob;
+constexpr UINT pinDone=WM_APP+15;
+LONG pinBusy;
+DWORD WINAPI elevatedPin(void*) {
+    auto job=pinJob;
+    wchar_t exe[MAX_PATH]{},args[128]{};
+    swprintf_s(args,L"--pin-once %lu %lu %lu %d",HandleToULong(job.app.hwnd),job.app.pid,job.app.thread,int(job.desired));
+    DWORD n=GetModuleFileNameW(nullptr,exe,MAX_PATH),code=ERROR_ACCESS_DENIED;
+    HRESULT hr=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+    if(SUCCEEDED(hr)) {
+        SHELLEXECUTEINFOW exec{};
+        exec.cbSize=sizeof exec;
+        exec.fMask=SEE_MASK_NOCLOSEPROCESS|SEE_MASK_NOASYNC|SEE_MASK_FLAG_NO_UI;
+        exec.lpVerb=L"runas";exec.lpFile=exe;exec.lpParameters=args;exec.nShow=SW_HIDE;
+        if(n && n<MAX_PATH && job.app.valid()) {
+            if(!ShellExecuteExW(&exec))code=GetLastError();
+            else if(exec.hProcess) {
+                code=ERROR_TIMEOUT;
+                if(WaitForSingleObject(exec.hProcess,5000)==WAIT_OBJECT_0)GetExitCodeProcess(exec.hProcess,&code);
+                CloseHandle(exec.hProcess);
+            }
+        }
+        CoUninitialize();
+    }
+    InterlockedExchange(&pinBusy,2);
+    if(!PostMessageW(job.owner,pinDone,code,0))InterlockedExchange(&pinBusy,0);
+    return 0;
+}
 int pinChecks;
 void verifyPin() {
-    if (pinTarget.valid() && !IsIconic(pinTarget.hwnd)) {
+    if (pinTarget.valid() && IsWindowVisible(pinTarget.hwnd) && !IsIconic(pinTarget.hwnd)) {
         bool changed=bool(GetWindowLongPtrW(pinTarget.hwnd,GWL_EXSTYLE)&WS_EX_TOPMOST)==pinDesired;
         if (!changed && ++pinChecks<4) {
             requestPin(pinTarget.hwnd,pinDesired);
@@ -474,14 +633,29 @@ void verifyPin() {
     }
     pinTarget={};
 }
-void pin(HWND h) {
+void pin(HWND h,bool fromTray=false) {
     Target app;
-    if ((!app.capture(h) && !app.capture(h,false,true)) || !allowed(h,Pin)) return;
+    if (!app.capture(h,false,true) || !allowed(h,Pin)) return;
+    if (!testing) KillTimer(host,6);
     pinDesired=!(GetWindowLongPtrW(h,GWL_EXSTYLE)&WS_EX_TOPMOST);
     pinTarget=app;
     pinChecks=0;
-    requestPin(h,pinDesired);
-    if (!testing) SetTimer(host,6,25,nullptr);
+    SetLastError(0);
+    if (!requestPin(h,pinDesired) && GetLastError()==ERROR_ACCESS_DENIED && !testing) {
+        pinTarget={};
+        if (!fromTray || IsUserAnAdmin()) {
+            statusTip(fromTray?L"Pin unavailable":L"Use Preme’s tray menu to pin");
+            return;
+        }
+        if (InterlockedCompareExchange(&pinBusy,1,0))return;
+        pinJob={app,pinDesired,host};
+        if(!QueueUserWorkItem(elevatedPin,nullptr,WT_EXECUTEDEFAULT)) {
+            InterlockedExchange(&pinBusy,0);
+            statusTip(L"Pin unavailable");
+        }
+        return;
+    }
+    if (!testing && !SetTimer(host,6,25,nullptr)) {pinTarget={};statusTip(L"Check window state");}
 }
 
 void tile(HWND h,int pos) {
@@ -515,6 +689,38 @@ struct Gesture {
     ULONGLONG time{};
 };
 Gesture press, middle;
+// Two short time buckets give a bounded estimate of release velocity even
+// on high polling-rate mice. Never query a foreign window from the hook.
+struct Trajectory {
+    POINT previous{},recent{};
+    DWORD since{},last{};
+    void begin(POINT p,DWORD now) { previous=recent=p;since=last=now; }
+    void sample(POINT p,DWORD now) {
+        if(now-last>=36) {previous=recent;since=last;recent=p;last=now;}
+    }
+    int destination(POINT from,POINT to,RECT screen,DWORD now,int dpi) const {
+        int dx=to.x-from.x,dy=to.y-from.y;
+        int vx=to.x-previous.x,vy=to.y-previous.y;
+        DWORD dt=now-since;
+        int unit=MulDiv(10,dpi,96);
+        int zone=MulDiv(64,dpi,96);
+        bool right=to.x>=(screen.left+screen.right)/2;
+        bool bottom=to.y>=(screen.top+screen.bottom)/2;
+        bool edgeX=to.x<screen.left+zone || to.x>=screen.right-zone;
+        bool edgeY=to.y<screen.top+zone || to.y>=screen.bottom-zone;
+        // An explicit drop takes priority. A short flick starting near a
+        // corner can still aim across the display without crossing halfway.
+        if(edgeX && edgeY)return right+2*bottom;
+        if(dt && dt<=110 && (abs(vx)+abs(vy))*10>int(dt)*unit &&
+           (abs(vx)>3*unit || abs(vy)>3*unit)) {
+            dx=(dx+3*vx)/2;dy=(dy+3*vy)/2;
+        }
+        int ax=abs(dx),ay=abs(dy);
+        if(!edgeX && ax>=unit && ax*5>=ay) right=dx>0;
+        if(!edgeY && ay>=unit && ay*5>=ax) bottom=dy>0;
+        return right+2*bottom;
+    }
+} trace;
 POINT taskPoint;
 bool inMenu;
 void menu(HWND target=nullptr);
@@ -534,6 +740,7 @@ void toggle(int i) {
     if (RegSetKeyValueW(HKEY_CURRENT_USER,settingsKey,features[i].key,REG_DWORD,&value,sizeof value)!=ERROR_SUCCESS)
         notify(L"Preference could not be saved.");
     if (i==EscapeClose) inputSettings();
+    if (i==Pin) { KillTimer(host,2);KillTimer(host,15); }
 }
 
 // Allocate the native settings controls only while the panel is open.
@@ -719,50 +926,57 @@ int prompt(const wchar_t* message,bool choice=false) {
 
 int caption(HWND h,POINT p) {
     RECT r{};
-    if (!GetWindowRect(h,&r) || p.y<r.top || p.y>=r.top+MulDiv(52,GetDpiForWindow(h),96)) return 0;
+    if (!GetWindowRect(h,&r) || !PtInRect(&r,p) || p.y>=r.top+MulDiv(80,GetDpiForWindow(h),96)) return 0;
     // Terminal and other custom frames route caption buttons through a child.
     // Its parent can report HTCAPTION across all three buttons.
     HWND child=WindowFromPoint(p);
+    bool childCaption=false;
     if (child && child!=h && GetAncestor(child,GA_ROOT)==h) {
         DWORD_PTR part=0;
         if (SendMessageTimeoutW(child,WM_NCHITTEST,0,MAKELPARAM(p.x,p.y),
                 SMTO_ABORTIFHUNG|SMTO_BLOCK,20,&part) &&
             (part==HTMINBUTTON || part==HTMAXBUTTON || part==HTCLOSE)) return int(part);
+        childCaption=part==HTCAPTION;
+    }
+    // The visual button rectangles can differ from DefWindowProc hit
+    // tests, especially on scaled frames. Skip this query over content.
+    int dpi=GetDpiForWindow(h);
+    if((r.right-p.x<MulDiv(190,dpi,96) || p.x-r.left<MulDiv(190,dpi,96)) &&
+        (GetWindowLongPtrW(h,GWL_STYLE)&WS_SYSMENU)) {
+        TITLEBARINFOEX info{};
+        info.cbSize=sizeof info;
+        DWORD_PTR rc=0;
+        if(SendMessageTimeoutW(h,WM_GETTITLEBARINFOEX,0,reinterpret_cast<LPARAM>(&info),
+            SMTO_ABORTIFHUNG|SMTO_BLOCK,20,&rc)) {
+            for(int i:{2,3,5}) {
+                const auto& button=info.rgrect[i];
+                if(button.right-button.left>MulDiv(90,dpi,96) ||
+                   button.bottom-button.top>MulDiv(64,dpi,96) || !PtInRect(&button,p))continue;
+                if(info.rgstate[i]&(STATE_SYSTEM_INVISIBLE|STATE_SYSTEM_UNAVAILABLE))return 0;
+                return i==2?HTMINBUTTON:i==3?HTMAXBUTTON:HTCLOSE;
+            }
+        }
     }
     DWORD_PTR hit=HTCLIENT;
     if (!SendMessageTimeoutW(h,WM_NCHITTEST,0,MAKELPARAM(p.x,p.y),
-        SMTO_ABORTIFHUNG|SMTO_BLOCK,32,&hit)) hit=HTCLIENT;
+        SMTO_ABORTIFHUNG|SMTO_BLOCK,24,&hit)) return 0;
     if (hit==HTCAPTION || hit==HTMAXBUTTON || hit==HTMINBUTTON || hit==HTCLOSE) return int(hit);
-    // Custom Chromium title bars often expose their caption buttons as client content.
-    if (hit==HTCLIENT && (GetWindowLongPtrW(h,GWL_STYLE)&WS_MINIMIZEBOX) && p.y<r.top+MulDiv(IsZoomed(h)?46:38,GetDpiForWindow(h),96)) {
-        int edge=MulDiv(r.right-p.x,96,GetDpiForWindow(h));
-        if (edge>0 && edge<=138) return edge<=46?HTCLOSE:edge<=92?HTMAXBUTTON:HTMINBUTTON;
-    }
+    if (hit==HTCLIENT && childCaption)return HTCAPTION;
     return 0;
 }
 
-int throwCorner(POINT from,POINT to,HMONITOR mon) {
+int throwCorner(POINT from,POINT to,HMONITOR mon,int dpi) {
     MONITORINFO mi{};
     mi.cbSize=sizeof mi;
-    int dx=to.x-from.x,dy=to.y-from.y;
-    if (GetMonitorInfoW(mon,&mi)) {
-        const RECT& r=mi.rcMonitor;
-        int x=(to.x-r.left)*100/(r.right-r.left);
-        int y=(to.y-r.top)*100/(r.bottom-r.top);
-        // A drop near a screen corner wins even if the title bar was already
-        // alongside that edge. Short diagonal flicks use both direction signs.
-        if ((x<25 || x>=75) && (y<25 || y>=75))
-            return (x>=50?1:0)+(y>=50?2:0);
-    }
-    if (abs(dx)>=10 && abs(dy)>=10) return (dx>0?1:0)+(dy>0?2:0);
-    return abs(dx)>abs(dy)?(dx<0?0:3):(dy<0?1:2);
+    if(!GetMonitorInfoW(mon,&mi))return -1;
+    return trace.destination(from,to,mi.rcMonitor,DWORD(GetMessageTime()),dpi);
 }
 
 void finishPress(POINT point) {
     Gesture g=press;
     press={};
     KillTimer(host,2);
-    if (!g.app.valid() || paused) return;
+    if (!g.app.valid() || paused || guard::active || inMenu || legacy) return;
     int dx=point.x-g.origin.x, dy=point.y-g.origin.y;
     if (abs(dx)<22 && abs(dy)<22) return;
     if (GetAsyncKeyState(VK_SHIFT)&0x8000) return;
@@ -770,7 +984,7 @@ void finishPress(POINT point) {
         // Let a normal click, including small drift within the button, pass through.
         if (PtInRect(&g.app.initial,point) && caption(g.app.hwnd,point)==HTMINBUTTON) return;
         HMONITOR mon=MonitorFromPoint(point,MONITOR_DEFAULTTONEAREST);
-        park(throwCorner(g.origin,point,mon),g.app,mon,false,true);
+        park(throwCorner(g.origin,point,mon,GetDpiForWindow(g.app.hwnd)),g.app,mon,false,true);
     } else if (g.hit==HTMAXBUTTON && enabled[Position]) {
         int pos=abs(dx)>2*abs(dy)? (dx<0?4:5) : abs(dy)>2*abs(dx)? (dy<0?6:7) :
             (dx>0?1:0)+(dy>0?2:0);
@@ -783,6 +997,7 @@ void finishPress(POINT point) {
 constexpr UINT buttonEvent=WM_APP+8;
 LRESULT CALLBACK mouseButton(int code,WPARAM msg,LPARAM l) {
     if (guard::active) {
+        if(press.hit)press={};
         if (code==HC_ACTION && msg==WM_MOUSEMOVE) {
             const auto* event=reinterpret_cast<MSLLHOOKSTRUCT*>(l);
             guard::movement(event->pt,event->flags);
@@ -793,7 +1008,11 @@ LRESULT CALLBACK mouseButton(int code,WPARAM msg,LPARAM l) {
         cornerWatching=true;
         SetTimer(host,11,45,nullptr);
     }
-    if (code==HC_ACTION && msg==WM_MOUSEMOVE && press.hit==HTCAPTION) {
+    if (code==HC_ACTION && msg==WM_MOUSEMOVE && press.hit==HTMINBUTTON) {
+        auto event=reinterpret_cast<MSLLHOOKSTRUCT*>(l);
+        trace.sample(event->pt,event->time);
+    }
+    if (code==HC_ACTION && msg==WM_MOUSEMOVE && (press.hit==HTCAPTION || press.hit==HTCLIENT)) {
         POINT p=reinterpret_cast<MSLLHOOKSTRUCT*>(l)->pt;
         if (abs(p.x-press.origin.x)>6 || abs(p.y-press.origin.y)>6) press={};
     }
@@ -817,20 +1036,50 @@ LRESULT CALLBACK mouseButton(int code,WPARAM msg,LPARAM l) {
     return CallNextHookEx(nullptr,code,msg,l);
 }
 
+Gesture trayHold;
+bool trayHeld;
+bool onTrayIcon(HWND h,POINT p) {
+    wchar_t cls[64]{};
+    if (!GetClassNameW(h,cls,64) || (!pad::taskbar(h) &&
+        lstrcmpW(cls,L"TopLevelWindowForOverflowXamlIsland") && lstrcmpW(cls,L"NotifyIconOverflowWindow")))return false;
+    NOTIFYICONIDENTIFIER icon{};
+    icon.cbSize=sizeof icon;
+    icon.hWnd=host;
+    icon.uID=1;
+    RECT rect{};
+    return Shell_NotifyIconGetRect(&icon,&rect)==S_OK && PtInRect(&rect,p);
+}
 void startPress(POINT p) {
+    KillTimer(host,15);
+    trayHeld=false;
+    trayHold={};
     KillTimer(host,2);
     press={};
     HWND h=GetAncestor(WindowFromPoint(p),GA_ROOT);
+    if(enabled[Pin] && onTrayIcon(h,p)) {
+        trayHold={pinCandidate(),p,0,GetTickCount64()};
+        if(trayHold.app.valid())SetTimer(host,15,480,nullptr);
+        return;
+    }
     Target app;
     RECT bounds{};
-    if (!GetWindowRect(h,&bounds) || p.y>bounds.top+MulDiv(52,GetDpiForWindow(h),96)) return;
+    if (!GetWindowRect(h,&bounds) || p.y>=bounds.top+MulDiv(80,GetDpiForWindow(h),96)) return;
     bool canPark=app.capture(h);
     if (!canPark && !app.capture(h,false,true)) return;
     int hit=caption(h,p);
+    // Some custom frames delegate dragging to Windows after reporting
+    // HTCLIENT. Require the actual move loop, never guess from position.
+    if (!hit && enabled[Pin] && p.y>=bounds.top+MulDiv(10,GetDpiForWindow(h),96) &&
+        p.x>bounds.left+12 && p.x<bounds.right-12) {
+        press={app,p,HTCLIENT,GetTickCount64()};
+        SetTimer(host,2,480,nullptr);
+        return;
+    }
     if (hit!=HTCAPTION && !canPark) return;
     if ((hit==HTCAPTION && enabled[Pin]) || (hit==HTMINBUTTON && enabled[Slide]) ||
         (hit==HTMAXBUTTON && enabled[Position])) {
         press={app,p,hit,GetTickCount64()};
+        trace.begin(p,DWORD(GetMessageTime()));
         if (hit==HTCAPTION) SetTimer(host,2,480,nullptr);
     }
 }
@@ -1003,7 +1252,9 @@ void menu(HWND target) {
     if (inMenu) return;
     inMenu=true;
     Target foreground;
-    if (!foreground.capture(target?target:GetForegroundWindow()) && !foreground.capture(lastApp)) foreground={};
+    if (!foreground.capture(target?target:GetForegroundWindow()) && (target || !foreground.capture(lastApp))) foreground={};
+    Target pinApp=pinCandidate(target);
+    bool canPin=pinApp.valid() && allowed(pinApp.hwnd,Pin);
     HMENU m = CreatePopupMenu();
     AppendMenuW(m,MF_GRAYED,0,L"Preme Native    /    Park or restore");
     AppendMenuW(m,MF_SEPARATOR,0,nullptr);
@@ -1016,7 +1267,14 @@ void menu(HWND target) {
     }
     AppendMenuW(m,MF_SEPARATOR,0,nullptr);
     AppendMenuW(m,MF_STRING,5,shortcuts[0]?L"Restore all\tCtrl+Alt+0":L"Restore all");
-    AppendMenuW(m,foreground.valid()?MF_STRING:MF_GRAYED,8,L"Toggle always on top");
+    wchar_t label[96]=L"Always on top", name[MAX_PATH]{};
+    if (canPin) {
+        exeName(pinApp.hwnd,name);
+        if (lstrlenW(name)>29) lstrcpyW(name+28,L"…");
+        swprintf_s(label,L"%s   ·   %s",GetWindowLongPtrW(pinApp.hwnd,GWL_EXSTYLE)&WS_EX_TOPMOST?
+            L"Unpin":L"Pin",*name?name:L"active window");
+    }
+    AppendMenuW(m,canPin?MF_STRING:MF_GRAYED,8,label);
     HMENU positions=CreatePopupMenu();
     const wchar_t* tiles[]={names[0],names[1],names[2],names[3],L"Left half",L"Right half",L"Top half",L"Bottom half"};
     for (int i=0;i<8;++i) AppendMenuW(positions,MF_STRING,30+i,tiles[i]);
@@ -1057,7 +1315,7 @@ void menu(HWND target) {
     if (id == 5) for (auto& s:slots) releaseSlot(s);
     if (id == 6) pauseGestures();
     if (id == 7) { DestroyWindow(host);return; }
-    if (id == 8 && foreground.valid()) pin(foreground.hwnd);
+    if (id == 8 && canPin && pinApp.valid()) pin(pinApp.hwnd,true);
     if (id == 9) ::settings();
     if (id == 45) {guard::toggleShield();return;}
     if (id == 46) guard::begin();
@@ -1078,6 +1336,15 @@ void menu(HWND target) {
 LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
     if (taskbarCreated && msg == taskbarCreated) { addTray(); return 0; }
     switch (msg) {
+    case pinDone:
+        if(InterlockedCompareExchange(&pinBusy,0,2)==2 && !guard::active) {
+            bool ok=!w && pinJob.app.valid() &&
+                bool(GetWindowLongPtrW(pinJob.app.hwnd,GWL_EXSTYLE)&WS_EX_TOPMOST)==pinJob.desired;
+            if(!ok && w!=ERROR_CANCELLED)diagnostic("pin elevated window",DWORD(w));
+            statusTip(ok?(pinJob.desired?L"Always on top":L"Unpinned"):
+                w==ERROR_CANCELLED?L"Pin cancelled":L"Pin unavailable");
+        }
+        return 0;
     case scroll::ready: scroll::complete();return 0;
     case WM_APP+13: syncTray();return 0;
     case frameEvent:
@@ -1098,6 +1365,19 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         return TRUE;
     }
     case WM_TIMER:
+        if (w==15) {
+            KillTimer(host,15);
+            POINT pt{};
+            if (trayHold.app.valid() && enabled[Pin] && !paused && !legacy && !inMenu && !guard::active &&
+                (GetAsyncKeyState(VK_LBUTTON)&0x8000) && GetCursorPos(&pt) &&
+                abs(pt.x-trayHold.origin.x)<5 && abs(pt.y-trayHold.origin.y)<5 &&
+                GetTickCount64()-trayHold.time>=450 && onTrayIcon(GetAncestor(WindowFromPoint(pt),GA_ROOT),pt) &&
+                pinCandidate().hwnd==trayHold.app.hwnd) {
+                trayHeld=true;
+                pin(trayHold.app.hwnd,true);
+            } else trayHold={};
+            return 0;
+        }
         if (w==20) {guard::idle();return 0;}
         if (w==21) {guard::tickGuard();return 0;}
         if (w==24) {guard::arrows(false);return 0;}
@@ -1119,7 +1399,13 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         if (w==2) {
             KillTimer(host,2);
             POINT p{};
-            if (press.hit==HTCAPTION && press.app.valid() && GetCursorPos(&p) &&
+            GUITHREADINFO gui{};
+            gui.cbSize=sizeof gui;
+            bool titleHold=press.hit==HTCAPTION ||
+                (press.hit==HTCLIENT && GetGUIThreadInfo(press.app.thread,&gui) &&
+                 (gui.flags&GUI_INMOVESIZE) && gui.hwndMoveSize==press.app.hwnd);
+            if (titleHold && GetTickCount64()-press.time>=450 && enabled[Pin] && press.app.valid() && !guard::active && !inMenu &&
+                GetCursorPos(&p) && GetAncestor(WindowFromPoint(p),GA_ROOT)==press.app.hwnd &&
                 abs(p.x-press.origin.x)<5 && abs(p.y-press.origin.y)<5 &&
                 (GetAsyncKeyState(VK_LBUTTON)&0x8000) && !paused) pin(press.app.hwnd);
         }
@@ -1133,7 +1419,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
                 p.x>=r.left && p.x<r.right && r.bottom-r.top>48) SetCursorPos(p.x,r.bottom-20);
         }
         return 0;
-    case WM_APP+5: menu(reinterpret_cast<HWND>(w)); return 0;
+    case WM_APP+5: if(!guard::active) menu(reinterpret_cast<HWND>(w)); return 0;
     case WM_APP+6: if (!guard::active) settings(); return 0;
     case buttonEvent: {
         POINT pt{short(LOWORD(l)),short(HIWORD(l))};
@@ -1180,7 +1466,10 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         motionPreference();
         if (w!=SPI_SETWORKAREA) break;
         [[fallthrough]];
-    case WM_DISPLAYCHANGE: if(guard::active) guard::clear(); for (auto& s:slots) releaseSlot(s); return 0;
+    case WM_DISPLAYCHANGE:
+        for (auto& s:slots) releaseSlot(s);
+        if(guard::active)guard::resize();
+        return 0;
     case WM_HOTKEY: {
         if (benchmark) return 0;
         if (w==59) {guard::toggleShield();return 0;}
@@ -1204,8 +1493,17 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         return 0;
     }
     case trayMessage:
+        if (guard::active) return 0;
         if (l==WM_RBUTTONUP) menu();
-        if (l==WM_LBUTTONUP) settings();
+        if (l==WM_LBUTTONUP) {
+            KillTimer(host,15);
+            if (trayHeld && trayHold.app.valid() && !guard::active && pad::taskbar(GetForegroundWindow()) &&
+                !IsIconic(trayHold.app.hwnd) && IsWindowVisible(trayHold.app.hwnd))
+                SetForegroundWindow(trayHold.app.hwnd);
+            trayHold={};
+            if (!trayHeld && !guard::active) settings();
+            trayHeld=false;
+        }
         return 0;
     case WM_DESTROY:
         if (h==host) {
@@ -1376,6 +1674,7 @@ int selfTest(HINSTANCE inst) {
 
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    if(!wcsncmp(args,L"--pin-once",10))return args[10]==L' '?pinOnce(args+11):ERROR_INVALID_PARAMETER;
     WNDCLASSW wc{};
     wc.lpfnWndProc=proc;
     wc.hInstance=inst;
@@ -1482,6 +1781,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int) {
     events=SetWinEventHook(EVENT_SYSTEM_MOVESIZESTART,EVENT_SYSTEM_MOVESIZEEND,nullptr,moved,
         0,0,WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
     lastApp=GetForegroundWindow();
+    lastPinApp=pinCandidate(lastApp);
     auto focus=SetWinEventHook(EVENT_SYSTEM_FOREGROUND,EVENT_SYSTEM_FOREGROUND,nullptr,activated,
         0,0,WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
     if (!events || !focus || missing || (!buttons && !benchmark)) {

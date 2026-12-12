@@ -2,7 +2,9 @@
 
 # Preme Native for Windows
 
-**Park a window in any corner. Keep a reference on top. Let ScreenGuard fade an idle display to black.**
+[![Preme Native window controls for Windows 11 by CallCraft Studio](screens/share.png)](https://callcraftstudio.com/preme-native/)
+
+**Preme Native is a free Windows 11 window manager. Park a chat in a corner, keep a PDF on top or scroll between windows on the taskbar. ScreenGuard fades your screen to black when you step away.**
 
 [Download PremeNative.exe](https://github.com/shamrat05/PremeNative/releases/latest/download/PremeNative.exe)  ·  [Release notes and checksum](https://github.com/shamrat05/PremeNative/releases/latest)  ·  [CallCraft Studio](https://callcraftstudio.com/preme-native/)
 
@@ -10,14 +12,9 @@ Windows 11 x64  ·  Native C++  ·  One executable  ·  Portable or installed
 
 </div>
 
-<table>
-<tr><td width="50%"><img src="screens/windows.png" alt="Window parking and title bar gesture settings"></td><td width="50%"><img src="screens/screenguard.png" alt="ScreenGuard delay, fade preview and wake settings"></td></tr>
-<tr><td><strong>Windows</strong><br>Choose which gestures you want to use.</td><td><strong>ScreenGuard</strong><br>Try the fade before you set the delay.</td></tr>
-</table>
-
 ## Keep a chat close while you work
 
-Say you’re writing in a browser and checking a reply in ChatGPT Desktop. You want the chat within reach, but you need the space it takes up.
+If a chat covered the form you were filling in, try this the next time you need to check a reply.
 
 1. Hold the left mouse button on **Minimize**. Drag toward the bottom right and release. A small corner of the chat stays visible above the taskbar.
 2. Move away, then hover over that corner. The chat slides into view. Move outside the window and it slides back.
@@ -29,21 +26,28 @@ Each corner holds one window. Dropping a second window there returns the first o
 | :---: | :---: | :---: | :---: |
 | Ctrl + Alt + 1 | Ctrl + Alt + 2 | Ctrl + Alt + 3 | Ctrl + Alt + 4 |
 
-## Keep a window on top
+<table>
+<tr><td width="50%"><img src="screens/windows.png" alt="Window parking and title bar gesture settings"></td><td width="50%"><img src="screens/screenguard.png" alt="ScreenGuard delay, fade preview and wake settings"></td></tr>
+<tr><td><strong>Windows</strong><br>Choose which gestures you want to use.</td><td><strong>ScreenGuard</strong><br>Try the fade before you set the delay.</td></tr>
+</table>
+
+## How do I keep a window on top?
 
 <img src="screens/pin.png" align="right" width="172" alt="Always on top confirmation with a blue pin">
 
 Hold still on an empty part of the title bar for about half a second. A small label confirms when Windows has applied the change. Hold again to unpin. A drag cancels the hold.
+
+**No room on the title bar?** Select the window, then hold the Preme icon in the notification area for half a second. This works even if the app has no title bar or Minimize button. A quick click still opens Settings. Right-click the icon to see which app the Pin or Unpin command will affect.
 
 | When you want to… | Try this |
 | --- | --- |
 | Place two windows side by side | Drag Maximize left or right. A diagonal drag selects a quarter. |
 | Close a window | Middle-click its title bar. Double Escape is optional. |
 | Minimize or maximize | Enable both scroll directions, then use a title bar or running app icon. |
-| Change volume | Turn on **Volume on empty taskbar space** under Windows and scroll between icons. Precision wheels accumulate small movements into steps. |
+| Change volume | Under **Windows**, turn on volume control. Scroll over empty taskbar space or the notification area near the clock. Precision wheels accumulate small movements into steps. |
 | Find window actions | Right-click Close or the Preme Native tray icon. |
 
-## Scroll a window back into place
+## How do I restore a minimized window from the taskbar?
 
 Turn **General → Two-finger scroll gestures** on or off. The switch applies to all three scroll actions in the **Windows** tab. Each action also has its own switch.
 
@@ -52,15 +56,20 @@ Hover over the taskbar icon of a minimized window. Scroll up once to restore it 
 | Where the pointer is | Scroll up | Scroll down |
 | --- | --- | --- |
 | Single running app icon or blank title bar | Minimized → restored → maximized | Maximized → restored → minimized |
-| Empty taskbar space | Raise volume | Lower volume |
+| Grouped running apps | Bring the next window forward | Step down the active window in the group, or the most recent visible one |
+| Empty taskbar space or notification area | Raise volume | Lower volume |
 
-Windows draws the transitions using your system animation preferences. Preme leaves ambiguous grouped icons and unidentified buttons alone. It never launches a pinned shortcut. App-specific full-screen modes such as browser F11 have separate controls.
+### What if three windows share one icon?
+
+Point to the group and scroll up. The most recently used window comes forward first if you were working in another app. Keep scrolling in separate swipes to visit each window in turn. Use a window’s own title bar to resize just that one. Scrolling up on a single maximized window brings it forward.
+
+Windows draws the transitions using your animation preferences. Preme ignores unidentified buttons and never launches a pinned shortcut. An app’s own full-screen mode, such as F11 in a browser, has separate controls.
 
 Inside an app, scrolling stays with the app. The switch leaves mouse wheel controls and ScreenGuard movement wake alone.
 
 No keyboard shortcut is reserved for this switch. Older touchpads that send only mouse wheel events may appear to Windows as a regular mouse.
 
-## Give an OLED display a break
+## What does ScreenGuard do?
 
 Hover over the tray icon to check how many corners are occupied, whether gestures are paused and when ScreenGuard will start.
 
@@ -79,7 +88,7 @@ Open **ScreenGuard** and choose **Preview blackout**. The preview returns automa
 
 Open **ScreenGuard → Wake and quiet hours**. Turn on **Quiet hours** and click the start and end times to change them. Equal times cover the whole day. ScreenGuard must be enabled for automatic blackout.
 
-During these hours the screen fades straight to black without the clock. Once a second, ScreenGuard checks for a full-screen window above it and tries to cover it. A brief flash is possible. Windows lock screens and separate desktops stay under Windows control.
+During these hours the screen fades straight to black without the clock. During any blackout, ScreenGuard hides the pointer and checks for the taskbar, tray popups and other windows appearing above it. A popup may briefly appear before Windows moves it behind ScreenGuard. Windows controls the lock screen and security prompts.
 
 On supported ASUS laptops, use **Open MyASUS → Device Settings → ASUS OLED Care** to change **Pixel Refresh** itself. ScreenGuard leaves the ASUS settings alone. [ASUS OLED Care guide](https://www.asus.com/uk/support/faq/1045651/)
 
@@ -91,7 +100,7 @@ On supported ASUS laptops, use **Open MyASUS → Device Settings → ASUS OLED C
 
 1. Exit legacy Preme and standalone ScreenGuard instances. Disable their old startup entries. Preme Native can update its own running copy.
 2. Download the EXE from [Releases](https://github.com/shamrat05/PremeNative/releases). The build is unsigned. Compare its SHA-256 with the release notes before opening it.
-3. Choose **Run portable** or **Install**. After installing, open **Preme Native** from Start.
+3. Choose **Run portable** or **Install**. Installation starts the app and checks its tray icon.
 4. Click the tray icon, then **General**. Choose **Start at sign-in** and click **Slide speed** to cycle through Quick, Smooth and Gentle. Windows’ reduced motion preference takes priority.
 
 ### Update an installed copy
@@ -136,7 +145,15 @@ Settings live in `HKCU\Software\PremeNative` and the optional `%APPDATA%\PremeNa
 
 ## Compatibility and recovery
 
-In Windows Terminal, drag the Minimize button to park the entire window, including its PowerShell tabs. If a custom title bar misses a drag, focus the window and press Ctrl + Alt + 1 through 4. Elevated windows, mixed display scaling and apps that limit window movement can behave differently. A tucked window can extend onto an adjoining display. A frozen app may need to respond before it can move back. Relaunch Preme Native after an unexpected exit to recover surviving windows with saved positions.
+In Windows Terminal, drag the Minimize button to park the entire window, including its PowerShell tabs. If a custom title bar misses a drag, focus the window and press Ctrl + Alt + 1 through 4. A custom title bar may only have a narrow draggable area. On adjacent monitors, Preme checks for a free edge and returns the window if the corner has no room. Mixed display scaling still needs hardware testing. A frozen app may need to respond before it can move back. Relaunch Preme Native after an unexpected exit to recover surviving windows with saved positions.
+
+### Why does Task Manager behave differently?
+
+Windows can block a title-bar hold on an administrator window. Select Task Manager and hold Preme’s tray icon instead. You can also right-click the icon and choose **Pin** or **Unpin**. If access is denied, Windows asks you to approve that single change. The same executable handles the request and exits. The tray app keeps its normal permissions. Protected windows, other users’ apps and the Windows security desktop are outside its reach. Elevated parking can still be blocked.
+
+### What has been tested?
+
+On Windows 11 x64 build 26300 at 125% scaling, live tests checked pinning and unpinning, parking, revealing on hover, hiding on exit and returning to the original position. Tested windows include OBS Studio, MyASUS, Chrome, Edge, File Explorer, Notepad, Paint, 7-Zip, the Java Control Panel and PowerShell ISE. The checks used simulated pointer input on actual windows. A different app version, skin or permission level can change the result.
 
 This independent implementation does not bundle legacy Preme, AutoHotkey or a separate ScreenGuard process. The old updater, disabled-window mode and original transparency effects are not included.
 

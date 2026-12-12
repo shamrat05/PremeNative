@@ -11,6 +11,31 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
  if(!burst.accept(120,100,1) || burst.accept(120,500,1) || burst.accept(-120,600,1) ||
     !burst.accept(120,700,2) || burst.accept(-30,800,0) || !burst.accept(-90,810,0) ||
     burst.accept(-120,830,0) || !burst.accept(-120,1200,0))return 31;
+ // A left flick stays on the release side vertically. Short diagonals
+ // follow both axes even when the press starts in the opposite quadrant.
+ Trajectory motion{};
+ for(int dpi:{96,120,144,192}) {
+    RECT screen{-1920,-240,0,840};
+    POINT p{-250,450};
+    motion.begin(p,10);
+    if(motion.destination(p,{-510,453},screen,80,dpi)!=2 ||
+       motion.destination(p,{-510,350},screen,80,dpi)!=0 ||
+       motion.destination(p,{-430,560},screen,80,dpi)!=2 ||
+       motion.destination(p,{-5,-230},screen,80,dpi)!=1 ||
+       motion.destination(p,{-10,838},screen,80,dpi)!=3)return 32;
+    motion.begin({-1600,200},10);
+    motion.sample({-900,300},50);
+    motion.sample({-950,245},90);
+    if(motion.destination({-1600,200},{-1250,135},screen,110,dpi)!=0)return 33;
+ }
+ ParkingSpace space{};
+ space.candidates[0]={-700,-300,20,20};
+ space.candidates[1]={0,-300,720,20};
+ space.candidates[2]={-700,0,20,320};
+ space.exclude({-1920,0,0,1080});
+ if(!space.blocked[0] || space.blocked[1] || !space.blocked[2])return 34;
+ space.exclude({0,-1080,1920,0});
+ if(!space.blocked[1])return 35;
  Binding b{};
  if (!chord(L"Ctrl+Alt+Tab",b) || b.key!=VK_TAB || b.mods!=(MOD_CONTROL|MOD_ALT)) return 1;
  if (!chord(L"Win+Shift+Left",b) || b.key!=VK_LEFT || b.mods!=(MOD_WIN|MOD_SHIFT)) return 2;
@@ -57,6 +82,34 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
  if(!paused || !wcsstr(tooltip,L"paused") || !wcsstr(tooltip,L"0 of 4") || occupied(slots[2]))return 22;
  pauseGestures();
  if(paused)return 23;
+ scroll::Result group{};
+ HWND members[3]{h};
+ for(int i=1;i<3;++i){
+    members[i]=CreateWindowExW(WS_EX_LAYERED,L"STATIC",L"group",WS_OVERLAPPEDWINDOW,
+        0,0,200,200,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    if(!members[i] || !invisibleTestWindow(members[i]))return 36;
+ }
+ for(auto member:members)group.items[group.count++]={member,GetCurrentProcessId(),GetCurrentThreadId()};
+ HWND first=scroll::select(group,nullptr,true);
+ HWND second=scroll::select(group,first,true);
+ HWND third=scroll::select(group,second,true);
+ if(first!=h || first==second || first==third || second==third ||
+    scroll::select(group,third,true)!=first || scroll::select(group,third,false)!=third)return 37;
+ DestroyWindow(second);
+ if(scroll::select(group,first,true)!=third)return 38;
+ DestroyWindow(third);
+ // Pinning does not require a caption, a minimize button or resize edges.
+ HWND plain=CreateWindowExW(WS_EX_LAYERED,L"STATIC",L"",WS_POPUP,0,0,180,110,
+    nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+ if(!plain || !invisibleTestWindow(plain) || target.capture(plain) ||
+    !target.capture(plain,false,true))return 39;
+ pin(plain);
+ if(!(GetWindowLongW(plain,GWL_EXSTYLE)&WS_EX_TOPMOST))return 40;
+ pin(plain);
+ if(GetWindowLongW(plain,GWL_EXSTYLE)&WS_EX_TOPMOST)return 41;
+ DestroyWindow(plain);
+ if(target.valid() || pinOnce(L"1 2 3 1 trailing")!=ERROR_INVALID_PARAMETER ||
+    pinOnce(L"12345678912345 1 2 0")!=ERROR_INVALID_PARAMETER)return 42;
  DestroyWindow(host);
  DestroyWindow(h);
  return 0;

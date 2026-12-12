@@ -111,12 +111,30 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
     guard::saveDelay(8500);
     if(guard::delay!=7200)return 16;
     guard::saveDelay(95);
+    POINT saved{};
+    if(!GetCursorPos(&saved))return 51;
+    struct RestorePoint {POINT p;~RestorePoint(){SetCursorPos(p.x,p.y);}} restore{saved};
+    int width=GetSystemMetrics(SM_CXSCREEN),height=GetSystemMetrics(SM_CYSCREEN);
+    if(!SetCursorPos(width-60,height-12))return 52;
+    pump(200);
+    auto hidden=[] {
+        CURSORINFO ci{};
+        ci.cbSize=sizeof ci;
+        return GetCursorInfo(&ci) && (!(ci.flags&CURSOR_SHOWING) || !ci.hCursor);
+    };
     guard::begin(true);
     if(!guard::active || !guard::curtain)return 20;
     for(int i=0;i<320 && !guard::fullSince;++i){guard::tickGuard();pump(10);}
     if(guard::alpha<0.99)return 21;
     pump(150);
     if(!capture(guard::curtain,L"screens/blackout.png"))return 22;
+    if(!guard::ownsPointer() || !hidden())return 53;
+    SetCursor(LoadCursorW(nullptr,MAKEINTRESOURCEW(32512)));
+    guard::cover();
+    if(!hidden())return 54;
+    guard::resize();
+    pump(60);
+    if(!guard::ownsPointer() || !hidden())return 55;
     if(!guard::enterRegistered)return 48;
     guard::hideTips();
     guard::checkEnterRelease();
@@ -126,7 +144,9 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
     UnregisterHotKey(host,63);
     SendMessageW(guard::curtain,WM_LBUTTONDOWN,0,0);
     for(int i=0;i<200 && guard::active;++i){guard::tickGuard();pump(10);}
-    if(guard::active || guard::curtain)return 23;
+    if(guard::active || guard::curtain || guard::appearances || guard::orderChanges)return 23;
+    pump(100);
+    if(hidden())return 56;
     guard::toHour=guard::fromHour;
     reducedMotion=true;
     guard::begin();
@@ -147,7 +167,14 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
     if(!ahead())return 31;
     guard::idle();
     if(ahead())return 32;
+    guard::night=false;
+    SetWindowPos(other,HWND_TOPMOST,width-280,height-52,280,52,SWP_NOACTIVATE);
+    if(!ahead())return 57;
+    guard::changed(nullptr,EVENT_OBJECT_SHOW,other,OBJID_WINDOW,CHILDID_SELF,0,0);
+    pump(240);
+    if(ahead() || !guard::ownsPointer() || !hidden())return 58;
     DestroyWindow(other);
+    guard::night=true;
     POINT p=guard::origin;
     p.x+=2;
     guard::movement(p,0);
@@ -166,7 +193,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
         if(!guard::active)return 36;
         SendMessageW(guard::curtain,WM_POINTERDOWN,0,0);
         guard::tickGuard();
-        if(guard::active || guard::curtain)return 37;
+        if(guard::active || guard::curtain || guard::appearances || guard::orderChanges)return 37;
     }
     guard::begin(true);
     guard::toggleShield(false);

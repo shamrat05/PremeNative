@@ -13,7 +13,7 @@ double position(const SwitchMotion& state,ULONGLONG now) {
 HBRUSH background;
 bool automatic;
 const wchar_t* sections[]={L"Windows",L"ScreenGuard",L"General"};
-const wchar_t* gestures[]={L"Park in a corner",L"Hold the title bar for Always on top",L"Middle-click to close",L"Drag Maximize to arrange",L"Scroll down to restore or minimize",L"Scroll up to restore or maximize",L"Volume on empty taskbar space",L"Right-click Close for actions",L"Move to taskbar menu",L"Double Escape to close"};
+const wchar_t* gestures[]={L"Park in a corner",L"Hold the title bar or Preme icon for Always on top",L"Middle-click to close",L"Drag Maximize to arrange",L"Scroll down to restore or minimize",L"Scroll up to restore or maximize",L"Volume on taskbar gaps and the notification area",L"Right-click Close for actions",L"Move to taskbar menu",L"Double Escape to close"};
 const wchar_t* settingsRows[][8]={
     {},
     {L"ScreenGuard",L"Idle delay",L"Preview blackout",L"Black out now",L"Show tips during blackout",L"Confirm when I return",L"Show shortcut at sign-in",L"Wake and quiet hours"},
@@ -254,7 +254,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         }
         text(dc,large,ink,{px(73),px(16),px(330),px(63)},L"Preme Native");
         text(dc,small,accent,{px(330),px(16),px(516),px(63)},L"CallCraft Studio",DT_RIGHT);
-        const wchar_t* help[]={L"Scroll on a title bar or a single app icon to resize in steps.",
+        const wchar_t* help[]={L"Scroll up on a group to cycle through its windows.",
             L"Fade to black after a pause. Tap, click or press a key to return.",
             L"Choose how Preme starts and how your windows move.",
             L"Quiet hours hide the clock and cover full-screen animations."};
