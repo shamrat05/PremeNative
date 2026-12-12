@@ -621,16 +621,30 @@ DWORD WINAPI elevatedPin(void*) {
     return 0;
 }
 int pinChecks;
+HWND pendingPinTip;
 void verifyPin() {
     if (pinTarget.valid() && IsWindowVisible(pinTarget.hwnd) && !IsIconic(pinTarget.hwnd)) {
         bool changed=bool(GetWindowLongPtrW(pinTarget.hwnd,GWL_EXSTYLE)&WS_EX_TOPMOST)==pinDesired;
-        if (!changed && ++pinChecks<4) {
-            requestPin(pinTarget.hwnd,pinDesired);
-            if (!testing) SetTimer(host,6,60,nullptr);
-            return;
+        // A custom title bar may defer asynchronous positioning during
+        // its move loop. Show progress, then confirm the observed style.
+        if (!changed && ++pinChecks<16) {
+            if (!testing && pinChecks==1) {
+                statusTip(pinDesired?L"Pinning…":L"Unpinning…");
+                pendingPinTip=feedback;
+            }
+            if (pinChecks==5) requestPin(pinTarget.hwnd,pinDesired);
+            if (testing || SetTimer(host,6,50,nullptr)) return;
         }
-        if (!testing) statusTip(!changed?L"Pin unavailable":pinDesired?L"Always on top":L"Unpinned");
-    }
+        if (!testing) {
+            auto label=!changed?L"Pin unavailable":pinDesired?L"Always on top":L"Unpinned";
+            if (feedback && feedback==pendingPinTip) {
+                SetWindowTextW(feedback,label);
+                SetWindowPos(feedback,HWND_TOPMOST,0,0,0,0,SWP_NOACTIVATE|SWP_NOSIZE|SWP_NOMOVE);
+                InvalidateRect(feedback,nullptr,FALSE);
+            } else statusTip(label);
+        }
+    } else if (pendingPinTip && pendingPinTip==feedback) dismissTip();
+    pendingPinTip=nullptr;
     pinTarget={};
 }
 void pin(HWND h,bool fromTray=false) {
@@ -640,6 +654,7 @@ void pin(HWND h,bool fromTray=false) {
     pinDesired=!(GetWindowLongPtrW(h,GWL_EXSTYLE)&WS_EX_TOPMOST);
     pinTarget=app;
     pinChecks=0;
+    pendingPinTip=nullptr;
     SetLastError(0);
     if (!requestPin(h,pinDesired) && GetLastError()==ERROR_ACCESS_DENIED && !testing) {
         pinTarget={};

@@ -35,7 +35,7 @@ Each corner holds one window. Dropping a second window there returns the first o
 
 <img src="screens/pin.png" align="right" width="172" alt="Always on top confirmation with a blue pin">
 
-Hold still on an empty part of the title bar for about half a second. A small label confirms when Windows has applied the change. Hold again to unpin. A drag cancels the hold.
+Hold still on an empty part of the title bar for about half a second. A small label confirms when Windows has applied the change. On a busy window you may see **Pinning…** briefly before **Always on top**. Hold again to unpin. A drag cancels the hold.
 
 **No room on the title bar?** Select the window, then hold the Preme icon in the notification area for half a second. This works even if the app has no title bar or Minimize button. A quick click still opens Settings. Right-click the icon to see which app the Pin or Unpin command will affect.
 
@@ -88,7 +88,7 @@ Open **ScreenGuard** and choose **Preview blackout**. The preview returns automa
 
 Open **ScreenGuard → Wake and quiet hours**. Turn on **Quiet hours** and click the start and end times to change them. Equal times cover the whole day. ScreenGuard must be enabled for automatic blackout.
 
-During these hours the screen fades straight to black without the clock. During any blackout, ScreenGuard hides the pointer and checks for the taskbar, tray popups and other windows appearing above it. A popup may briefly appear before Windows moves it behind ScreenGuard. Windows controls the lock screen and security prompts.
+Quiet hours skip the clock. During any blackout, ScreenGuard hides the pointer and checks for the taskbar, tray popups and other windows appearing above it. A popup may briefly appear before Windows moves it behind ScreenGuard. Windows controls the lock screen and security prompts.
 
 On supported ASUS laptops, use **Open MyASUS → Device Settings → ASUS OLED Care** to change **Pixel Refresh** itself. ScreenGuard leaves the ASUS settings alone. [ASUS OLED Care guide](https://www.asus.com/uk/support/faq/1045651/)
 
@@ -145,7 +145,7 @@ Settings live in `HKCU\Software\PremeNative` and the optional `%APPDATA%\PremeNa
 
 ## Compatibility and recovery
 
-In Windows Terminal, drag the Minimize button to park the entire window, including its PowerShell tabs. If a custom title bar misses a drag, focus the window and press Ctrl + Alt + 1 through 4. A custom title bar may only have a narrow draggable area. On adjacent monitors, Preme checks for a free edge and returns the window if the corner has no room. Mixed display scaling still needs hardware testing. A frozen app may need to respond before it can move back. Relaunch Preme Native after an unexpected exit to recover surviving windows with saved positions.
+In Windows Terminal, hold an empty area beside the tabs to pin the window. Drag the Minimize button to park the entire window, including its PowerShell tabs. If a custom title bar misses a drag, focus the window and press Ctrl + Alt + 1 through 4. A custom title bar may only have a narrow draggable area. On adjacent monitors, Preme checks for a free edge and returns the window if the corner has no room. Mixed display scaling still needs hardware testing. A frozen app may need to respond before it can move back. Relaunch Preme Native after an unexpected exit to recover surviving windows with saved positions.
 
 ### Why does Task Manager behave differently?
 
