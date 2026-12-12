@@ -19,7 +19,8 @@ const wchar_t* settingsRows[][8]={
     {L"ScreenGuard",L"Idle delay",L"Preview blackout",L"Black out now",L"Show tips during blackout",L"Confirm when I return",L"Show shortcut at sign-in",L"Wake and quiet hours"},
     {L"Start at sign-in",L"Slide speed",L"Edit shortcuts and app rules",L"Reload saved rules",L"Return all windows",L"Pause gestures"},
     {L"Wake on touchpad or mouse movement",L"Quiet hours",L"Start",L"End",L"Keep PC awake on AC and battery",L"Open MyASUS",L"Back to ScreenGuard"},
-    {L"Show network speed in MB/s",L"Reveal auto-hidden taskbar at bottom edge",L"Volume over gaps and notification icons",L"Two-finger scrolling",L"Scroll up to restore or maximize",L"Scroll down to restore or minimize"}
+    {L"Show network speed in MB/s",L"Reveal auto-hidden taskbar at bottom edge",L"Volume over gaps and notification icons",L"Two-finger scrolling",L"Scroll up to restore or maximize",L"Scroll down to restore or minimize"},
+    {L"Meter size",L"Position from left",L"Reset size and position",L"Back to Taskbar"}
 };
 bool shortcut(bool write=false) {
     wchar_t folder[MAX_PATH]{},file[MAX_PATH]{},exe[MAX_PATH]{},dest[MAX_PATH]{};
@@ -83,10 +84,21 @@ void build() {
         if(!GetDlgItem(window,10+i))button(10+i,sections[i],24+col*124,78,121,38);
     }
     int row=0;
-    for(int i=0;i<(page==0?10:page==1?8:page==3?7:6);++i) {
+    for(int i=0;i<(page==0?10:page==1?8:page==3?7:page==5?4:6);++i) {
         if(page==0 && i>=4 && i<=6)continue;
         int y=196+(page==1?42:47)*row++;
         if((page==4 && i>=3) || (page==2 && i>=2))y+=32;
+        if(page==4 && !i) {
+            button(100,settingsRows[page][i],24,y,394,43);
+            button(110,L"Adjust",422,y,96,43);
+            continue;
+        }
+        if(page==5 && i<2) {
+            button(100+i,settingsRows[page][i],24,y,394,43);
+            button(108+2*i,i?L"←":L"−",422,y,46,43);
+            button(109+2*i,i?L"→":L"+",472,y,46,43);
+            continue;
+        }
         bool delay=page==1 && i==1;
         button(100+i,page?settingsRows[page][i]:gestures[i],24,y,delay?394:494,page==1?38:43);
         if(delay) {
@@ -109,10 +121,10 @@ void draw(DRAWITEMSTRUCT& d) {
     wchar_t label[96]{},hint[64]{};
     GetWindowTextW(d.hwndItem,label,96);
     int i=int(d.CtlID)-100;
-    bool tab=i<0,selected=tab && int(d.CtlID)==10+(page==3?1:page==4?3:page);
+    bool tab=i<0,selected=tab && int(d.CtlID)==10+(page==3?1:page>=4?3:page);
     bool down=d.itemState&ODS_SELECTED;
     box(dc,r,down?RGB(55,62,95):selected?blue:tab?RGB(25,28,39):card,12);
-    if (tab || i>=10) text(dc,bold,selected?RGB(255,255,255):i>=10?accent:muted,r,label,DT_CENTER);
+    if (tab || i>=10 || (page==5 && i>=8)) text(dc,bold,selected?RGB(255,255,255):!tab?accent:muted,r,label,DT_CENTER);
     else {
         bool on=false,slider=true;
         if (!page) on=enabled[i];
@@ -126,6 +138,10 @@ void draw(DRAWITEMSTRUCT& d) {
                 if (i==1) {wchar_t v[48];guard::delayText(v);lstrcpyW(hint,v);}
                 else lstrcpyW(hint,i==2?L"Returns in 5 sec":i==7?L"›":L"Tap or click to return");
             }
+        } else if(page==5) {
+            slider=false;
+            if(i<2)swprintf_s(hint,L"%d%%",i?task::anchor:task::scale);
+            else lstrcpyW(hint,i==2?L"↺":L"‹");
         } else if(page==4) {
             bool values[]={task::meter,task::edge,enabled[Volume],pad::enabled,enabled[WheelMax],enabled[WheelMin]};
             on=values[i];
@@ -149,7 +165,7 @@ void draw(DRAWITEMSTRUCT& d) {
         }
         static const wchar_t* icons[]={L"\ue740\ue718\ue8bb\ue7f4\ue74b\ue74a\ue767\ue712\ue7c9\ue765",
             L"\ue7f4\ue823\ue768\ue708\ue946\ue73e\ue753\ue708",
-            L"\ue7e8\ue916\ue70f\ue72c\ue73f\ue769\ue7c9",L"\ue7c9\ue708\ue823\ue823\ue945\ue8a7\ue72b",L"\ue839\ue70e\ue767\ue7c9\ue74a\ue74b"};
+            L"\ue7e8\ue916\ue70f\ue72c\ue73f\ue769\ue7c9",L"\ue7c9\ue708\ue823\ue823\ue945\ue8a7\ue72b",L"\ue839\ue70e\ue767\ue7c9\ue74a\ue74b",L"\ue740\ue7c9\ue72c\ue72b"};
         wchar_t glyph[]={icons[page][i],0};
         text(dc,symbol,accent,{px(11),0,px(37),r.bottom},glyph,DT_CENTER);
         r.left+=px(46);r.right-=px(15);
@@ -179,9 +195,25 @@ void draw(DRAWITEMSTRUCT& d) {
     if(image)DeleteObject(image);
 }
 void editRulesAction(int id);
+void updateMeter() {
+    guard::put(L"MeterScale",task::scale);
+    guard::put(L"MeterAnchor",task::anchor);
+    if(task::meter && !testing && !SetTimer(window,87,120,nullptr))task::setup();
+    RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
+}
 void command(int i) {
     if (i<0) {page=i==-87?4:i+90;build();return;}
+    if(page==5) {
+        if(i==3){page=4;build();return;}
+        if(i==2){task::scale=100;task::anchor=12;}
+        if(i==0 || i==9)task::scale=task::scale==130?80:task::scale+10;
+        if(i==8 && task::scale>80)task::scale-=10;
+        if(i==1 || i==11)task::anchor=task::anchor==100?0:task::anchor+1;
+        if(i==10 && task::anchor>0)--task::anchor;
+        updateMeter();return;
+    }
     if(page==4) {
+        if(i==10){page=5;build();return;}
         switch(i) {
             case 0:guard::put(L"TrafficMeter",task::meter=!task::meter);task::setup();break;
             case 1:guard::put(L"TaskbarEdge",task::edge=!task::edge);break;
@@ -246,6 +278,19 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         DwmSetWindowAttribute(h,20,&dark,sizeof dark);
         build();return 0;
     }
+    if(msg==WM_TIMER && w==87){KillTimer(h,87);task::setup();return 0;}
+    if(page==5 && (msg==WM_LBUTTONDOWN || (msg==WM_MOUSEMOVE && GetCapture()==h))) {
+        int x=short(LOWORD(l)),y=short(HIWORD(l));
+        if(msg==WM_LBUTTONDOWN && y>=px(426) && y<=px(481))SetCapture(h);
+        if(GetCapture()==h) {
+            int pos=MulDiv(x-px(48),100,px(446));
+            task::anchor=pos<0?0:pos>100?100:pos;
+            if(msg==WM_LBUTTONDOWN || !(w&MK_LBUTTON))updateMeter();
+            else RedrawWindow(h,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
+            return 0;
+        }
+    }
+    if(msg==WM_LBUTTONUP && GetCapture()==h){ReleaseCapture();updateMeter();return 0;}
     if(msg==WM_TIMER && w==86) {
         bool running=false;
         auto now=GetTickCount64();
@@ -278,7 +323,8 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
             L"Fade to black after a pause. Tap, click or press a key to return.",
             L"Choose how Preme starts and how your windows move.",
             L"Quiet hours hide the clock and skip the wake tips.",
-            L"See download and upload rates in a free taskbar gap."};
+            L"See download and upload rates in a free taskbar gap.",
+            L"Choose a size and drag the marker along the taskbar."};
         text(dc,normal,muted,{px(26),px(126),px(524),px(165)},help[page]);
         if(page==1) text(dc,small,accent,{px(26),px(156),px(518),px(185)},guard::hotkey?L"Ctrl + Space   ·   Toggle ScreenGuard":L"Ctrl + Space is unavailable. Use the switch below.");
         if(page==3) text(dc,small,accent,{px(26),px(156),px(518),px(185)},L"Click a time to advance one hour. Equal times mean all day.");
@@ -287,8 +333,17 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
             int y=page==4?335:288;
             text(dc,small,accent,{px(26),px(y),px(518),px(y+29)},page==4?L"WINDOW SCROLLING":L"RULES AND WINDOW CONTROLS");
         }
+        if(page==5) {
+            text(dc,small,accent,{px(26),px(156),px(518),px(185)},L"NETWORK SPEED");
+            text(dc,small,accent,{px(26),px(392),px(518),px(424)},L"PREFERRED POSITION");
+            box(dc,{px(24),px(426),px(518),px(481)},card,12);
+            box(dc,{px(47),px(452),px(495),px(455)},RGB(88,97,131),3);
+            int x=48+MulDiv(446,task::anchor,100),half=task::scale/6;
+            box(dc,{px(x-half),px(454-half),px(x+half),px(454+half)},blue,8);
+            text(dc,bold,ink,{px(x-24),px(434),px(x+24),px(474)},L"↓↑",DT_CENTER);
+        }
         if(page==0)text(dc,small,accent,{px(26),px(156),px(518),px(185)},L"TITLE BAR AND SHORTCUTS");
-        text(dc,small,muted,{px(26),px(538),px(520),px(570)},page==4?L"Groups open in pairs. Scroll up again to maximize each, down to reverse.":page==0?L"Drag Minimize to a corner to park. Hover there to bring the window back.":page==3?L"Keeping the PC awake during blackout uses more battery.":page==1?L"Your apps stay open. Use Win + L to lock Windows.":L"Ctrl + Alt + 1 / 2 / 3 / 4    Park or return       Ctrl + Alt + 0    Return all");
+        text(dc,small,muted,{px(26),px(538),px(520),px(570)},page==5?L"If icons are in the way, Preme looks for a nearby gap.":page==4?L"Groups open in pairs. Scroll up again to maximize each, down to reverse.":page==0?L"Drag Minimize to a corner to park. Hover there to bring the window back.":page==3?L"Keeping the PC awake during blackout uses more battery.":page==1?L"Your apps stay open. Use Win + L to lock Windows.":L"Ctrl + Alt + 1 / 2 / 3 / 4    Park or return       Ctrl + Alt + 0    Return all");
         RestoreDC(dc,saved);
         if(msg==WM_PAINT) EndPaint(h,&ps);
         return 0;
@@ -308,6 +363,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         return 0;
     }
     if (msg==WM_DESTROY) {
+        if(KillTimer(h,87) && !testing)task::setup();
         DeleteObject(normal);DeleteObject(bold);DeleteObject(large);DeleteObject(small);DeleteObject(symbol);DeleteObject(background);
         window=nullptr;return 0;
     }

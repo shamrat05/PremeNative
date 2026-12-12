@@ -3,6 +3,7 @@
 // its layout and auto-hide state. Never reparent or move its buttons.
 namespace task {
 bool meter,edge=true;
+int scale=100,anchor=12;
 HWND badge,bar;
 HWINEVENTHOOK locations;
 RECT bounds{},place{};
@@ -31,20 +32,53 @@ struct Rates {
         for(unsigned i=0;i<n;++i)rows[i]=next[i];
     }
 } rates;
-void readRates() {
-    MIB_IF_TABLE2* table=nullptr;
+// Some Wi-Fi drivers return zero octets with MibIfTableRaw.
+constexpr UINT measured=WM_APP+40;
+struct Reading {
     Counter next[64]{};
+    unsigned n{};
+    ULONGLONG stamp{};
+    HWND owner{};
+    unsigned generation{};
+} reading;
+unsigned generation;
+LONG collecting;
+void collect(Reading& out) {
+    MIB_IF_TABLE2* table=nullptr;
     unsigned n=0;
-    if(GetIfTable2Ex(MibIfTableRaw,&table)==NO_ERROR) {
+    if(GetIfTable2Ex(MibIfTableNormal,&table)==NO_ERROR) {
         for(ULONG i=0;i<table->NumEntries && n<64;++i) {
             auto& r=table->Table[i];
             if(r.OperStatus!=IfOperStatusUp || !r.InterfaceAndOperStatusFlags.HardwareInterface ||
                r.InterfaceAndOperStatusFlags.FilterInterface || r.Type==IF_TYPE_SOFTWARE_LOOPBACK)continue;
-            next[n++]={r.InterfaceLuid.Value,r.InOctets,r.OutOctets};
+            out.next[n++]={r.InterfaceLuid.Value,r.InOctets,r.OutOctets};
         }
         FreeMibTable(table);
     }
-    rates.sample(next,n,GetTickCount64());
+    out.n=n;
+    out.stamp=GetTickCount64();
+}
+DWORD WINAPI measure(void*) {
+    collect(reading);
+    auto owner=reading.owner;
+    InterlockedExchange(&collecting,2);
+    if(!PostMessageW(owner,measured,0,0))InterlockedExchange(&collecting,0);
+    return 0;
+}
+void sample();
+void acceptRates() {
+    if(InterlockedCompareExchange(&collecting,0,2)!=2)return;
+    if(!meter || guard::active || !badge || !IsWindowVisible(badge))return;
+    if(reading.generation!=generation){sample();return;}
+    double down=rates.down,up=rates.up;
+    bool first=!rates.count;
+    rates.sample(reading.next,reading.n,reading.stamp);
+    if(first || down!=rates.down || up!=rates.up)InvalidateRect(badge,nullptr,FALSE);
+}
+void formatSpeed(wchar_t (&value)[40],double speed) {
+    const wchar_t* fmt=speed>=100?L"%.0f MB/s":speed>=1 || speed==0?L"%.2f MB/s":
+                       speed>=0.01?L"%.3f MB/s":speed>=0.001?L"%.4f MB/s":L"%.6f MB/s";
+    swprintf_s(value,fmt,speed);
 }
 bool light;
 LRESULT CALLBACK draw(HWND h,UINT m,WPARAM w,LPARAM l) {
@@ -70,9 +104,20 @@ LRESULT CALLBACK draw(HWND h,UINT m,WPARAM w,LPARAM l) {
         DrawTextW(dc,i?L"↑":L"↓",1,&row,flags);
         double speed=i?rates.up:rates.down;
         wchar_t value[40]{};
-        swprintf_s(value,speed>=100?L"%.0f MB/s":L"%.2f MB/s",speed);
+        formatSpeed(value,speed);
+        if(!rates.count)lstrcpyW(value,L"… MB/s");
+        row.left+=line*2/3;
+        SIZE size{};
+        GetTextExtentPoint32W(dc,value,lstrlenW(value),&size);
+        HFONT compact=nullptr;
+        if(size.cx>row.right-row.left) {
+            int height=MulDiv(line*3/4,row.right-row.left-3,size.cx);
+            compact=CreateFontW(-height,0,0,0,FW_SEMIBOLD,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
+            if(compact)SelectObject(dc,compact);
+        }
         SetTextColor(dc,light?RGB(11,15,26):RGB(251,252,255));
         DrawTextW(dc,value,-1,&row,flags|DT_RIGHT);
+        if(compact){SelectObject(dc,font);DeleteObject(compact);}
     }
     SelectObject(dc,prev);DeleteObject(font);
     BitBlt(out,0,0,r.right,r.bottom,dc,0,0,SRCCOPY);
@@ -83,13 +128,13 @@ LRESULT CALLBACK draw(HWND h,UINT m,WPARAM w,LPARAM l) {
 void hide() {
     if(badge && IsWindowVisible(badge))ShowWindow(badge,SW_HIDE);
     KillTimer(host,36);
-    rates.stamp=0;
+    ++generation;rates={};
 }
 bool visible(RECT& r) {
     return meter && !guard::active && IsWindowVisible(bar) && GetWindowRect(bar,&r) &&
         r.top<bottom-24 && r.bottom<=bottom+1 && r.bottom>=bottom-1;
 }
-struct Search { HWND owner,taskbar; RECT rect,answer; int width,height; } search;
+struct Search { HWND owner,taskbar; RECT rect,answer; int width,height,anchor; unsigned version; } search;
 LONG busy;
 DWORD WINAPI findSpace(void*) {
     auto job=search;
@@ -109,9 +154,12 @@ DWORD WINAPI findSpace(void*) {
                     (!lstrcmpW(cls,L"Taskbar.TaskbarFrameAutomationPeer") || !lstrcmpW(cls,L"Shell_TrayWnd"));
                 SysFreeString(cls);el->Release();return free;
             };
-            for(int i:{2,1,3,0,4,5,6,7,8,9}) {
-                int left=job.rect.left+8+i*job.width;
-                if(left+job.width>=job.rect.right)break;
+            int span=job.rect.right-job.rect.left-job.width-16;
+            int preferred=MulDiv(span,job.anchor,100);
+            for(int i=0;i<41 && span>=0;++i) {
+                int offset=preferred+((i+1)/2)*(i%2?-1:1)*(job.width/2);
+                if(offset<0 || offset>span)continue;
+                int left=job.rect.left+8+offset;
                 bool free=true;
                 for(int k=0;k<=4 && free;++k)free=empty(left+k*job.width/4);
                 if(free) {
@@ -129,8 +177,10 @@ DWORD WINAPI findSpace(void*) {
     if(!PostMessageW(job.owner,found,0,0))InterlockedExchange(&busy,0);
     return 0;
 }
+void refresh();
 void show() {
     if(InterlockedCompareExchange(&busy,0,2)!=2)return;
+    if(search.version!=generation){refresh();return;}
     RECT r{};
     if(!visible(r) || !EqualRect(&r,&search.rect) || bar!=search.taskbar || IsRectEmpty(&search.answer))return;
     place=search.answer;
@@ -148,10 +198,10 @@ void show() {
     RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
         L"SystemUsesLightTheme",RRF_RT_REG_DWORD,nullptr,&theme,&size);
     light=theme!=0;
-    if(!rates.stamp)readRates();
+
     SetWindowPos(badge,HWND_TOPMOST,place.left,place.top,search.width,search.height,SWP_NOACTIVATE|SWP_SHOWWINDOW);
     InvalidateRect(badge,nullptr,FALSE);
-    if(!SetTimer(host,36,1000,nullptr))hide();
+    if(!SetTimer(host,36,1000,nullptr))hide();else sample();
 }
 void refresh() {
     RECT r{};
@@ -159,17 +209,17 @@ void refresh() {
     if(badge && IsWindowVisible(badge))return;
     if(InterlockedCompareExchange(&busy,1,0))return;
     int height=r.bottom-r.top-4;
-    int limit=MulDiv(36,GetDpiForWindow(bar),96);
+    int limit=MulDiv(36*scale,GetDpiForWindow(bar),9600);
     if(height>limit)height=limit;
-    search={host,bar,r,{},height*23/10,height};
+    search={host,bar,r,{},limit*23/10,height,anchor,generation};
     if(!QueueUserWorkItem(findSpace,nullptr,WT_EXECUTEDEFAULT))InterlockedExchange(&busy,0);
 }
 void sample() {
     RECT r{};
     if(!visible(r) || !badge){hide();return;}
-    double down=rates.down,up=rates.up;
-    readRates();
-    if(down!=rates.down || up!=rates.up)InvalidateRect(badge,nullptr,FALSE);
+    if(InterlockedCompareExchange(&collecting,1,0))return;
+    reading.owner=host;reading.generation=generation;
+    if(!QueueUserWorkItem(measure,nullptr,WT_EXECUTEDEFAULT))InterlockedExchange(&collecting,0);
 }
 void CALLBACK movedBar(HWINEVENTHOOK,DWORD,HWND h,LONG id,LONG child,DWORD,DWORD) {
     if(h!=bar || id!=OBJID_WINDOW || child || !meter)return;
@@ -204,7 +254,7 @@ void movement(POINT pt) {
        pt.x<bounds.left || pt.x>=bounds.right)return;
     edgePending=PostMessageW(host,update,0,0)!=FALSE;
 }
-// A frameless ChatGPT window can cover the exact monitor rectangle,
+// A custom application frame can cover the exact monitor rectangle,
 // causing Explorer to treat it as exclusive even after a normal restore.
 void clearEdge(bool fromGesture=false) {
     POINT pt{};
@@ -218,9 +268,11 @@ void clearEdge(bool fromGesture=false) {
     MONITORINFO mi{};mi.cbSize=sizeof mi;
     if(!GetMonitorInfoW(MonitorFromWindow(bar,MONITOR_DEFAULTTONULL),&mi) ||
        !EqualRect(&r,&mi.rcMonitor))return;
-    wchar_t name[MAX_PATH]{};
-    exeName(h,name);
-    if(lstrcmpiW(name,L"ChatGPT.exe"))return;
+    auto style=GetWindowLongPtrW(h,GWL_STYLE);
+    Target app;
+    if((style&(WS_POPUP|WS_CHILD)) || !(style&WS_MAXIMIZEBOX) ||
+       !(style&WS_MINIMIZEBOX) || (!IsZoomed(h) && (style&WS_CAPTION)!=WS_CAPTION) ||
+       !app.capture(h) || !allowed(h,WheelMax))return;
     APPBARDATA data{};data.cbSize=sizeof data;
     if((SHAppBarMessage(ABM_GETSTATE,&data)&ABS_AUTOHIDE) && GetForegroundWindow()==h)
         SetWindowPos(h,nullptr,0,0,r.right-r.left,r.bottom-r.top-1,

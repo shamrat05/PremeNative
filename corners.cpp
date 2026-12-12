@@ -936,7 +936,6 @@ LRESULT CALLBACK panelProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
 
 namespace task {void hide();void refresh();}
 #include "guard.h"
-void exeName(HWND,wchar_t*);
 #include "taskbar.h"
 int caption(HWND,POINT);
 void mouseAction(POINT,USHORT,short,ULONGLONG gesture=0);
@@ -1451,6 +1450,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         }
         return 0;
     case task::found:task::show();return 0;
+    case task::measured:task::acceptRates();return 0;
     case task::update:
         if(!SetTimer(host,38,70,nullptr))task::edgePending=false;
         return 0;
@@ -1886,6 +1886,10 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int) {
         GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),0));
     if(!tray.hIcon)tray.hIcon=makeIcon();
     if (!benchmark) {diagnostic("startup");addTray();guard::startup();pad::startup();queueTray();
+        task::scale=int(guard::get(L"MeterScale",100));
+        task::anchor=int(guard::get(L"MeterAnchor",12));
+        if(task::scale<80 || task::scale>130)task::scale=100;
+        if(task::anchor<0 || task::anchor>100)task::anchor=12;
         task::meter=guard::get(L"TrafficMeter",0)!=0;
         task::edge=guard::get(L"TaskbarEdge",1)!=0;
         task::setup();}

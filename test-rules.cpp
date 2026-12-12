@@ -14,8 +14,14 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
  if(rates.down || rates.up)return 46;
  rates.sample(newer,2,9300);
  if(rates.down || rates.up)return 47;
- task::readRates();
- if(task::rates.count>64)return 48;
+ task::Reading reading{};
+ task::collect(reading);
+ if(reading.n>64)return 48;
+ wchar_t speed[40]{};
+ task::formatSpeed(speed,0.000032);
+ if(lstrcmpW(speed,L"0.000032 MB/s"))return 49;
+ task::formatSpeed(speed,0.0024);
+ if(lstrcmpW(speed,L"0.0024 MB/s"))return 50;
  if(scroll::nextState(true,false,true)!=SW_SHOWNORMAL || scroll::nextState(false,false,true)!=SW_MAXIMIZE ||
     scroll::nextState(false,true,false)!=SW_RESTORE || scroll::nextState(false,false,false)!=SW_MINIMIZE ||
     scroll::nextState(true,false,false) || scroll::nextState(false,true,true))return 30;
