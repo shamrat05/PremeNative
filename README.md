@@ -69,12 +69,18 @@ On supported ASUS laptops, use **Open MyASUS → Device Settings → ASUS OLED C
 
 <img src="screens/general.png" width="330" align="right" alt="General settings for sign-in startup, slide speed and app rules">
 
-1. Exit older Preme and standalone ScreenGuard instances. Disable their old startup entries.
+1. Exit legacy Preme and standalone ScreenGuard instances. Disable their old startup entries. Preme Native can update its own running copy.
 2. Download the EXE from [Releases](https://github.com/shamrat05/PremeNative/releases). The build is unsigned. Compare its SHA-256 with the release notes before opening it.
 3. Choose **Run portable** or **Install**. After installing, open **Preme Native** from Start.
 4. Click the tray icon, then **General**. Choose **Start at sign-in** and click **Slide speed** to cycle through Quick, Smooth and Gentle. Windows’ reduced motion preference takes priority.
 
-To update, select **Restore all and exit** and replace the old executable in your portable folder or in the Programs folder opened by `shell:programs`. To remove the app, turn off sign-in startup before exiting and deleting the EXE.
+### Update an installed copy
+
+Download the latest EXE to Downloads and choose **Install**. Preme Native backs up the installed copy, returns parked windows, closes the old instance and starts the new one. It verifies the notification icon and message loop. Check the hidden icons menu if the icon is tucked away. If startup fails, setup attempts to restore the previous version.
+
+For unattended updates use `PremeNative.exe --install`. Wait for the installer process itself to exit. Exit code 0 indicates success. If setup fails, check `%LOCALAPPDATA%\PremeNative\diagnostic.log` for the step and error code. One previous 128 KiB log is retained. Logs omit window titles, commands and input.
+
+For portable use, exit the previous copy and choose **Run portable**. To remove the app, turn off sign-in startup before exiting and deleting the EXE.
 
 <br clear="right">
 
@@ -110,7 +116,7 @@ Settings live in `HKCU\Software\PremeNative` and the optional `%APPDATA%\PremeNa
 
 ## Compatibility and recovery
 
-If a custom title bar misses a drag, try the keyboard shortcut. Elevated windows, mixed display scaling and apps that limit window movement can behave differently. A tucked window can extend onto an adjoining display. A frozen app may need to respond before it can move back. Relaunch Preme Native after an unexpected exit to recover surviving windows with saved positions.
+In Windows Terminal, drag the Minimize button to park the entire window, including its PowerShell tabs. If a custom title bar misses a drag, focus the window and press Ctrl + Alt + 1 through 4. Elevated windows, mixed display scaling and apps that limit window movement can behave differently. A tucked window can extend onto an adjoining display. A frozen app may need to respond before it can move back. Relaunch Preme Native after an unexpected exit to recover surviving windows with saved positions.
 
 This independent implementation does not bundle legacy Preme, AutoHotkey or a separate ScreenGuard process. The old updater, disabled-window mode and original transparency effects are not included.
 
@@ -127,9 +133,9 @@ $run.ExitCode
 
 Exit code 0 indicates success. Use `--test` for one round or `--soak` for 250. The tests create temporary windows and exercise pinning, slot replacement, positioning and saved origin recovery. They check sustained GDI and USER growth and skip animations. Use `--benchmark` and `--benchmark-parked` for short samples without live gesture hooks.
 
-Compile the separate test sources with the compiler and library flags from build.ps1. Add `-lgdiplus` for test-guard.cpp. Run it in an unlocked session to exercise the interface, save screenshots and briefly fade the display. Name the rules test `preme-rules.exe`. Run the controls test visibly with both wheel actions and middle close enabled.
+Run `./test-install.ps1` to test updates and rollback in an isolated folder. Compile the separate test sources with the compiler and library flags from build.ps1. Add `-lgdiplus` for test-guard.cpp. Run it in an unlocked session to exercise the interface, save screenshots and briefly fade the display. Name the rules test `preme-rules.exe`. Run the controls test visibly with both wheel actions and middle close enabled.
 
-The optional ChatGPT test takes a restored ChatGPT window’s decimal HWND and `--throws` or `--hold`. Empty all four slots first. These tests move the pointer and send real input. Leave the mouse alone until they finish.
+For Windows Terminal, open a disposable window with the fixed title `PremeParkingFixture`, then pass its decimal HWND and `--terminal --throws` to the ChatGPT test executable. The optional ChatGPT test takes a restored ChatGPT window’s decimal HWND and `--throws` or `--hold`. Empty all four slots first. These tests move the pointer and send real input. Leave the mouse alone until they finish.
 
 </details>
 

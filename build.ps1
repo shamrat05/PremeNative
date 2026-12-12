@@ -12,7 +12,7 @@ try {
     if ($LASTEXITCODE){throw 'Resource preprocessing failed'}
     & windres.exe --preprocessor=more.com -J rc -O coff app.i app.o
     if ($LASTEXITCODE){throw 'Resource compilation failed'}
-    & g++.exe @flags -std=c++17 -Os -Wall -Wextra -Werror -municode -mwindows -static -s "-Wl,--dynamicbase,--nxcompat,--high-entropy-va" $PSScriptRoot\corners.cpp app.o -o "$PSScriptRoot\PremeNative.exe" -ldwmapi -lshell32 -lgdi32 -ladvapi32 -lole32 -luuid
+    & g++.exe @flags -std=c++17 -Os -Wall -Wextra -Werror -municode -mwindows -static -s "-Wl,--dynamicbase,--nxcompat,--high-entropy-va" $PSScriptRoot\corners.cpp app.o -o "$PSScriptRoot\PremeNative.exe" -ldwmapi -lshell32 -lgdi32 -ladvapi32 -lole32 -luuid -lversion
     if ($LASTEXITCODE){throw 'Preme Native build failed'}
 } finally {
     Pop-Location

@@ -4,7 +4,7 @@
 #undef wWinMain
 
 // Exercise the installed instance through actual mouse events. Refuse to
-// press unless the exposed point belongs to ChatGPT and reports HTMINBUTTON.
+// press unless the target is verified and the exposed point reports HTMINBUTTON.
 int testThrows(HWND h,int leave=-1) {
     HWND manager=FindWindowW(L"PremeCornersHost",title);
     if (!manager) return 50;
@@ -192,6 +192,11 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int) {
     DWORD len=1024;
     bool valid=QueryFullProcessImageNameW(process,0,path,&len) && len>=12 &&
         !lstrcmpiW(path+len-12,L"\\ChatGPT.exe");
+    if(!valid && wcsstr(args,L"--terminal") && len>=20 && !lstrcmpiW(path+len-20,L"\\WindowsTerminal.exe")) {
+        wchar_t captionText[128]{};
+        GetWindowTextW(h,captionText,128);
+        valid=!lstrcmpW(captionText,L"PremeParkingFixture");
+    }
     CloseHandle(process);
     if (!valid) return 12;
     HWND original=GetForegroundWindow();

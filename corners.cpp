@@ -3,6 +3,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shellapi.h>
+#include <winver.h>
 #include <shlobj.h>
 #include <tlhelp32.h>
 #include <dwmapi.h>
@@ -11,6 +12,7 @@
 #include <shobjidl.h>
 
 namespace {
+#include "diagnostics.h"
 constexpr wchar_t title[]=L"Preme Native";
 constexpr wchar_t settingsKey[]=L"Software\\PremeNative";
 enum Feature { Slide, Pin, MiddleClose, Position, WheelMin, WheelMax, Volume, Options, CursorUp, EscapeClose, Count };
@@ -77,15 +79,21 @@ struct Target {
     DWORD pid{}, thread{};
     WINDOWPLACEMENT placement{};
     RECT initial{};
+    static bool parkable(HWND h) {
+        auto style=GetWindowLongPtrW(h,GWL_STYLE);
+        auto ex=GetWindowLongPtrW(h,GWL_EXSTYLE);
+        if ((style&WS_CHILD) || (ex&WS_EX_TOOLWINDOW)) return false;
+        return (style&WS_MINIMIZEBOX) || (!(ex&WS_EX_NOACTIVATE) && (!GetWindow(h,GW_OWNER) || (ex&WS_EX_APPWINDOW)) &&
+            ((style&WS_THICKFRAME) || ((ex&WS_EX_APPWINDOW) && (style&WS_CAPTION))));
+    }
     bool capture(HWND h, bool inspectMinimized = false, bool forPin = false) {
         if (!h || GetAncestor(h, GA_ROOT) != h || !IsWindowVisible(h) ||
             !IsWindowEnabled(h) || (!inspectMinimized && IsIconic(h)) || h == GetShellWindow() ||
-            !(GetWindowLongPtrW(h, GWL_STYLE) & (forPin?WS_CAPTION:WS_MINIMIZEBOX)) ||
-            (!forPin && (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW))) return false;
+            (forPin ? !(GetWindowLongPtrW(h,GWL_STYLE)&WS_CAPTION) : !parkable(h))) return false;
         DWORD cloak = 0;
         DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloak, sizeof cloak);
         if (cloak || IsHungAppWindow(h)) return false;
-        GetWindowRect(h,&initial);
+        if (!GetWindowRect(h,&initial)) return false;
         hwnd = h;
         thread = GetWindowThreadProcessId(h, &pid);
         placement.length = sizeof placement;
@@ -244,10 +252,19 @@ void park(int i, Target app, HMONITOR monitor, bool, bool buttonDrag=false) {
     if (i < 0 || i >= 4 || !app.valid() || !allowed(app.hwnd,Slide) || (!buttonDrag && IsIconic(app.hwnd))) return;
     Slot& s = slots[i];
     if (occupied(s) && s.app.hwnd==app.hwnd && s.phase==Phase::parked) return;
+    for (auto& other : slots)
+        if (other.app.hwnd == app.hwnd) app=other.app;
+    if (!remember(app)) {
+        DWORD error=GetLastError();
+        if(!testing && !benchmark) {
+            diagnostic("save parking position",error);
+            notify(error==ERROR_ACCESS_DENIED?L"Windows denied access. Check whether the app is running as administrator.":L"Could not save this window’s position. It stayed in place.");
+        }
+        return;
+    }
     if (s.app.hwnd!=app.hwnd) releaseSlot(s);
     for (auto& other : slots)
-        if (other.app.hwnd == app.hwnd) { app=other.app; discard(other); }
-    if (!remember(app)) return;
+        if (other.app.hwnd == app.hwnd) other={};
     s = {};
     s.app = app;
     s.monitor = monitor;
@@ -402,6 +419,7 @@ HICON makeIcon() {
     return result;
 }
 
+unsigned trayAttempts;
 void addTray() {
     tray.cbSize = sizeof tray;
     tray.hWnd = host;
@@ -409,9 +427,16 @@ void addTray() {
     tray.uFlags = NIF_MESSAGE|NIF_ICON|NIF_TIP;
     tray.uCallbackMessage = trayMessage;
     lstrcpynW(tray.szTip,L"Preme Native  •  Ctrl+Alt+1–4   |   Restore all: Ctrl+Alt+0",128);
-    if (Shell_NotifyIconW(NIM_ADD,&tray) || Shell_NotifyIconW(NIM_MODIFY,&tray))
+    bool added=Shell_NotifyIconW(NIM_ADD,&tray) || Shell_NotifyIconW(NIM_MODIFY,&tray);
+    if (added && trayReady(host)) {
         KillTimer(host,4);
-    else SetTimer(host,4,2000,nullptr);
+        trayAttempts=0;
+        diagnostic("tray ready");
+    } else {
+        if (!trayAttempts) diagnostic("tray unavailable, retrying",ERROR_NOT_READY);
+        if (trayAttempts<10) ++trayAttempts;
+        SetTimer(host,4,trayAttempts<5?500:trayAttempts<10?2000:10000,nullptr);
+    }
 }
 
 Target pinTarget;
@@ -507,6 +532,9 @@ int scale(HWND h,int n) { return MulDiv(n,GetDpiForWindow(h),96); }
 LRESULT CALLBACK panelProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
     switch(msg) {
     case WM_CREATE: {
+        HICON small=static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(1),IMAGE_ICON,
+            GetSystemMetricsForDpi(SM_CXSMICON,GetDpiForWindow(h)),GetSystemMetricsForDpi(SM_CYSMICON,GetDpiForWindow(h)),LR_SHARED));
+        if(small) SendMessageW(h,WM_SETICON,ICON_SMALL,reinterpret_cast<LPARAM>(small));
         surface=CreateSolidBrush(RGB(20,24,31));
         bodyFont=CreateFontW(-scale(h,15),0,0,0,FW_MEDIUM,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
         headingFont=CreateFontW(-scale(h,24),0,0,0,FW_SEMIBOLD,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
@@ -534,7 +562,9 @@ LRESULT CALLBACK panelProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         auto prev=SelectObject(dc,headingFont);
         SetTextColor(dc,RGB(232,238,247));
         const wchar_t* label=promptText?title:L"Window gestures";
-        TextOutW(dc,scale(h,22),scale(h,16),label,lstrlenW(label));
+        if(promptText) DrawIconEx(dc,scale(h,22),scale(h,16),LoadIconW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(1)),
+            scale(h,28),scale(h,28),0,nullptr,DI_NORMAL);
+        TextOutW(dc,scale(h,promptText?60:22),scale(h,16),label,lstrlenW(label));
         SelectObject(dc,bodyFont);
         SetTextColor(dc,RGB(151,191,207));
         label=legacy?L"Legacy Preme active · Ctrl+Alt+1–4 for corners":L"Ctrl+Alt+1–4   Park or restore     ·     0   Restore all";
@@ -652,12 +682,21 @@ int prompt(const wchar_t* message,bool choice=false) {
 int caption(HWND h,POINT p) {
     RECT r{};
     if (!GetWindowRect(h,&r) || p.y<r.top || p.y>=r.top+MulDiv(52,GetDpiForWindow(h),96)) return 0;
+    // Terminal and other custom frames route caption buttons through a child.
+    // Its parent can report HTCAPTION across all three buttons.
+    HWND child=WindowFromPoint(p);
+    if (child && child!=h && GetAncestor(child,GA_ROOT)==h) {
+        DWORD_PTR part=0;
+        if (SendMessageTimeoutW(child,WM_NCHITTEST,0,MAKELPARAM(p.x,p.y),
+                SMTO_ABORTIFHUNG|SMTO_BLOCK,20,&part) &&
+            (part==HTMINBUTTON || part==HTMAXBUTTON || part==HTCLOSE)) return int(part);
+    }
     DWORD_PTR hit=HTCLIENT;
     if (!SendMessageTimeoutW(h,WM_NCHITTEST,0,MAKELPARAM(p.x,p.y),
         SMTO_ABORTIFHUNG|SMTO_BLOCK,32,&hit)) hit=HTCLIENT;
     if (hit==HTCAPTION || hit==HTMAXBUTTON || hit==HTMINBUTTON || hit==HTCLOSE) return int(hit);
     // Custom Chromium title bars often expose their caption buttons as client content.
-    if (hit==HTCLIENT && p.y<r.top+MulDiv(IsZoomed(h)?46:38,GetDpiForWindow(h),96)) {
+    if (hit==HTCLIENT && (GetWindowLongPtrW(h,GWL_STYLE)&WS_MINIMIZEBOX) && p.y<r.top+MulDiv(IsZoomed(h)?46:38,GetDpiForWindow(h),96)) {
         int edge=MulDiv(r.right-p.x,96,GetDpiForWindow(h));
         if (edge>0 && edge<=138) return edge<=46?HTCLOSE:edge<=92?HTMAXBUTTON:HTMINBUTTON;
     }
@@ -747,9 +786,10 @@ void startPress(POINT p) {
     Target app;
     RECT bounds{};
     if (!GetWindowRect(h,&bounds) || p.y>bounds.top+MulDiv(52,GetDpiForWindow(h),96)) return;
-    if (!app.capture(h) && !app.capture(h,false,true)) return;
+    bool canPark=app.capture(h);
+    if (!canPark && !app.capture(h,false,true)) return;
     int hit=caption(h,p);
-    if (hit!=HTCAPTION && !(GetWindowLongPtrW(h,GWL_STYLE)&WS_MINIMIZEBOX)) return;
+    if (hit!=HTCAPTION && !canPark) return;
     if ((hit==HTCAPTION && enabled[Pin]) || (hit==HTMINBUTTON && enabled[Slide]) ||
         (hit==HTMAXBUTTON && enabled[Position])) {
         press={app,p,hit,GetTickCount64()};
@@ -1163,6 +1203,7 @@ int selfTest(HINSTANCE inst) {
     chooseInstall=true;
     ui=CreateWindowExW(0,L"PremeNativeSettings",title,WS_POPUP,0,0,430,534,nullptr,nullptr,inst,nullptr);
     if (!ui || !GetDlgItem(ui,3) || !darkPaint(ui)) return 77;
+    if (!GetClassLongPtrW(ui,GCLP_HICON) || !SendMessageW(ui,WM_GETICON,ICON_SMALL,0))return 93;
     DestroyWindow(ui);
     promptText=nullptr;
     Binding key{};
@@ -1178,8 +1219,8 @@ int selfTest(HINSTANCE inst) {
     }
     HWND windows[4]{};
     for (int i=0;i<4;++i) {
-        HWND h = windows[i] = CreateWindowExW(WS_EX_LAYERED|WS_EX_NOACTIVATE,L"PremeCornersHost",L"Corner test",
-            i==3 ? WS_OVERLAPPEDWINDOW & ~WS_SYSMENU : WS_OVERLAPPEDWINDOW,
+        HWND h = windows[i] = CreateWindowExW(WS_EX_LAYERED|(i==2?0:WS_EX_NOACTIVATE),L"PremeCornersHost",L"Corner test",
+            i==3 ? WS_OVERLAPPEDWINDOW & ~WS_SYSMENU : i==2 ? WS_OVERLAPPEDWINDOW & ~WS_MINIMIZEBOX : WS_OVERLAPPEDWINDOW,
             60+i*25,60,320,200,nullptr,nullptr,inst,nullptr);
         if (!invisibleTestWindow(h)) return 74;
         if (!waitFor(h,false)) return 75;
@@ -1249,17 +1290,7 @@ int selfTest(HINSTANCE inst) {
     return 0;
 }
 
-// Per-user installation is the executable itself in the Start menu Programs
-// folder. There is no launcher, service, scheduled task or runtime installer.
-int install(const wchar_t* source,const wchar_t* destination,bool quiet) {
-    if (!lstrcmpiW(source,destination)) return 0;
-    if (!CopyFileW(source,destination,TRUE)) {
-        if (!quiet) prompt(L"Could not install. If already installed, exit Preme Native and remove its previous Start menu executable first.");
-        return 81;
-    }
-    if (!quiet) prompt(L"Installed in Start > Preme Native. Exit the old Preme and disable its PremeStartup task before starting the native version.");
-    return 0;
-}
+#include "install.h"
 }
 
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int) {
@@ -1285,6 +1316,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int) {
     deskClass.hIcon=LoadIconW(inst,MAKEINTRESOURCEW(1));
     if(!RegisterClassW(&deskClass))return 1;
     WNDCLASSW ui=wc;
+    ui.hIcon=deskClass.hIcon;
     ui.lpfnWndProc=panelProc;
     ui.lpszClassName=L"PremeNativeSettings";
     ui.hCursor=LoadCursorW(nullptr,IDC_ARROW);
@@ -1318,25 +1350,33 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int) {
     loadedBench=!lstrcmpW(args,L"--benchmark-parked");
     benchmark=loadedBench || !lstrcmpW(args,L"--benchmark");
     wchar_t source[MAX_PATH]{},destination[MAX_PATH]{},programs[MAX_PATH]{};
-    if (!GetModuleFileNameW(nullptr,source,MAX_PATH) ||
-        FAILED(SHGetFolderPathW(nullptr,CSIDL_PROGRAMS,nullptr,SHGFP_TYPE_CURRENT,programs)) ||
-        swprintf_s(destination,L"%s\\Preme Native.exe",programs)<0) return 80;
-    if (!lstrcmpW(args,L"--install")) return install(source,destination,true);
-    if (!benchmark && !*args && lstrcmpiW(source,destination)) {
-        int action=prompt(L"Add Preme Native to your Start menu, or run it directly without installing. No background service is required.",true);
-        if (action==1) return install(source,destination,false);
-        if (action!=2) return 0;
+    bool quiet=!lstrcmpW(args,L"--install");
+    DWORD n=GetModuleFileNameW(nullptr,source,MAX_PATH);
+    if (!n || n>=MAX_PATH) return setup::fail("module path",L"Cannot locate this executable.",n?ERROR_FILENAME_EXCED_RANGE:GetLastError(),quiet);
+    HRESULT hr=SHGetFolderPathW(nullptr,CSIDL_PROGRAMS|CSIDL_FLAG_CREATE,nullptr,SHGFP_TYPE_CURRENT,programs);
+    if (FAILED(hr) || lstrlenW(programs)>MAX_PATH-24)
+        return setup::fail("programs directory",L"Cannot access the Start menu Programs folder.",FAILED(hr)?HRESULT_CODE(hr):ERROR_FILENAME_EXCED_RANGE,quiet);
+    swprintf_s(destination,L"%s\\Preme Native.exe",programs);
+    if (lstrcmpiW(source,destination)) {
+        if (quiet) return setup::install(source,destination,programs,true);
+        if (!benchmark && !*args) {
+            int action=prompt(L"Install or update Preme Native in your Start menu. Parked windows will return before the app restarts. You can also run it from here.",true);
+            if (action==1) return setup::install(source,destination,programs,false);
+            if (action!=2) return 0;
+        }
     }
     legacy=!benchmark && legacyRunning();
     HANDLE mutex = CreateMutexW(nullptr,FALSE,benchmark?nullptr:L"Local\\PremeNativeInstance");
     if (!mutex || (!benchmark && GetLastError()==ERROR_ALREADY_EXISTS)) {
         HWND existing=FindWindowW(wc.lpszClassName,title);
-        if (existing && !benchmark) PostMessageW(existing,WM_APP+6,0,0);
+        if (existing && !benchmark && !*args) PostMessageW(existing,WM_APP+6,0,0);
+        if(mutex) CloseHandle(mutex);
+        if(quiet && existing && trayReady(existing))return 0;
         return 2;
     }
     host=CreateWindowExW(WS_EX_TOOLWINDOW,wc.lpszClassName,title,WS_POPUP,
         0,0,0,0,nullptr,nullptr,inst,nullptr);
-    if (!host) return 3;
+    if (!host) {diagnostic("create host",GetLastError());return 3;}
     CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
     preferences();
     DWORD speed=0,bytes=sizeof speed;
@@ -1346,8 +1386,10 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int) {
     taskbarCreated=RegisterWindowMessageW(L"TaskbarCreated");
     if (!benchmark) buttons=SetWindowsHookExW(WH_MOUSE_LL,mouseButton,inst,0);
     inputSettings();
-    tray.hIcon=makeIcon();
-    if (!benchmark) {addTray();guard::startup();}
+    tray.hIcon=static_cast<HICON>(LoadImageW(inst,MAKEINTRESOURCEW(1),IMAGE_ICON,
+        GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),0));
+    if(!tray.hIcon)tray.hIcon=makeIcon();
+    if (!benchmark) {diagnostic("startup");addTray();guard::startup();}
     if (legacy) SetTimer(host,5,10000,nullptr);
     bool missing = false;
     for (int i=0;!benchmark && i<=4;++i) {
@@ -1363,6 +1405,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int) {
         0,0,WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
     if (!events || !focus || missing || (!buttons && !benchmark)) {
         startupError=62;
+        if(!benchmark)diagnostic("gesture or shortcut unavailable",ERROR_NOT_READY);
         if (!benchmark) notify(L"Some gestures or shortcuts are unavailable. Use the tray menu.");
     }
     if (loadedBench) {
@@ -1385,6 +1428,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int) {
         TranslateMessage(&m);
         DispatchMessageW(&m);
     }
+    if(!benchmark)diagnostic("shutdown");
     if (focus) UnhookWinEvent(focus);
     DestroyIcon(tray.hIcon);
     CloseHandle(mutex);
