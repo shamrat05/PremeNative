@@ -1,0 +1,1393 @@
+#include <initializer_list>
+#define _UNICODE
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <tlhelp32.h>
+#include <dwmapi.h>
+#include <cstdio>
+#include <objbase.h>
+#include <shobjidl.h>
+
+namespace {
+constexpr wchar_t title[]=L"Preme Native";
+constexpr wchar_t settingsKey[]=L"Software\\PremeNative";
+enum Feature { Slide, Pin, MiddleClose, Position, WheelMin, WheelMax, Volume, Options, CursorUp, EscapeClose, Count };
+struct FeatureInfo { const wchar_t *key,*label; bool initial; };
+const FeatureInfo features[Count] = {
+    {L"TouchSlideWindowINI", L"Park windows in four corners",true},
+    {L"HoldToBeOnTopINI", L"Hold title bar to pin or unpin",true},
+    {L"PressWheelToCloseINI", L"Middle-click title bar to close",true},
+    {L"PositionWindowsINI", L"Drag maximize button to position",true},
+    {L"WheelWindowDownINI", L"Scroll down on title bar to minimize",false},
+    {L"WheelToMaximizeINI", L"Scroll up on title bar to maximize",false},
+    {L"WheelTskBarVolINI", L"Scroll taskbar to adjust volume",true},
+    {L"VisibleOpINI", L"Right-click close button for actions",true},
+    {L"CursorUpINI", L"Move pointer toward taskbar menu",true},
+    {L"EscEscINI", L"Double Escape to close a window",false}
+};
+bool enabled[Count]{};
+bool benchmark, loadedBench, legacy;
+int startupError;
+bool legacyRunning() {
+    HANDLE snap=CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0);
+    if (snap==INVALID_HANDLE_VALUE) return true;
+    PROCESSENTRY32W p{};
+    p.dwSize=sizeof p;
+    bool found=false;
+    DWORD session=0, other=0;
+    ProcessIdToSessionId(GetCurrentProcessId(),&session);
+    if (Process32FirstW(snap,&p)) do {
+        if ((!lstrcmpiW(p.szExeFile,L"preme.exe") || !lstrcmpiW(p.szExeFile,L"premeeng.exe")) &&
+            ProcessIdToSessionId(p.th32ProcessID,&other) && other==session) { found=true; break; }
+    } while(Process32NextW(snap,&p));
+    CloseHandle(snap);
+    return found;
+}
+void preferences() {
+    wchar_t path[MAX_PATH]{};
+    ExpandEnvironmentStringsW(L"%APPDATA%\\Preme for Windows\\premedata.ini",path,MAX_PATH);
+    for (int i=0;i<Count;++i) {
+        DWORD val=0, size=sizeof val;
+        if (RegGetValueW(HKEY_CURRENT_USER,settingsKey,features[i].key,RRF_RT_REG_DWORD,nullptr,&val,&size)!=ERROR_SUCCESS)
+            val=GetPrivateProfileIntW(L"section1",features[i].key,features[i].initial,path);
+        enabled[i]=val!=0;
+    }
+}
+constexpr UINT trayMessage = WM_APP + 1;
+constexpr wchar_t names[][16] = {L"Top left",L"Top right",L"Bottom left",L"Bottom right"};
+HWND host;
+NOTIFYICONDATAW tray{};
+UINT taskbarCreated;
+bool shortcuts[5]{}, paused, testing;
+UINT interval;
+void watch(UINT ms) {
+    if (testing || ms == interval) return;
+    if (!ms) KillTimer(host,1);
+    else SetTimer(host,1,ms,nullptr);
+    interval = ms;
+}
+HWINEVENTHOOK events;
+
+bool hasCorners,cornerWatching;
+bool allowed(HWND,Feature);
+struct Target {
+    HWND hwnd{};
+    DWORD pid{}, thread{};
+    WINDOWPLACEMENT placement{};
+    RECT initial{};
+    bool capture(HWND h, bool inspectMinimized = false, bool forPin = false) {
+        if (!h || GetAncestor(h, GA_ROOT) != h || !IsWindowVisible(h) ||
+            !IsWindowEnabled(h) || (!inspectMinimized && IsIconic(h)) || h == GetShellWindow() ||
+            !(GetWindowLongPtrW(h, GWL_STYLE) & (forPin?WS_CAPTION:WS_MINIMIZEBOX)) ||
+            (!forPin && (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW))) return false;
+        DWORD cloak = 0;
+        DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloak, sizeof cloak);
+        if (cloak || IsHungAppWindow(h)) return false;
+        GetWindowRect(h,&initial);
+        hwnd = h;
+        thread = GetWindowThreadProcessId(h, &pid);
+        placement.length = sizeof placement;
+        return thread && (testing || loadedBench || pid != GetCurrentProcessId()) && GetWindowPlacement(h, &placement);
+    }
+    bool valid() const {
+        DWORD current = 0;
+        return hwnd && GetWindowThreadProcessId(hwnd, &current) == thread && current == pid;
+    }
+};
+
+#include "feedback.h"
+
+enum class Phase { empty, preparing, sliding, parked, revealed };
+struct Slot {
+    Target app{};
+    Phase phase{};
+    ULONGLONG deadline{}, hover{};
+    HMONITOR monitor{};
+    RECT hoverRect{};
+    bool armed{}, opening{};
+    POINT from{}, tucked{}, shown{};
+    double began{};
+    bool oversized{}, returning{};
+    POINT home{};
+};
+Slot slots[4];
+Target drag;
+POINT start;
+RECT startRect;
+HWND lastApp;
+
+void CALLBACK activated(HWINEVENTHOOK,DWORD,HWND h,LONG,LONG,DWORD,DWORD) {
+    if (h && (GetWindowLongPtrW(h,GWL_STYLE)&WS_MINIMIZEBOX) &&
+        !(GetWindowLongPtrW(h,GWL_EXSTYLE)&WS_EX_TOOLWINDOW)) lastApp=h;
+}
+
+void notify(const wchar_t* text) {
+    if (testing) return;
+    tray.uFlags = NIF_INFO;
+    lstrcpynW(tray.szInfoTitle,title,64);
+    lstrcpynW(tray.szInfo,text,256);
+    tray.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
+    Shell_NotifyIconW(NIM_MODIFY,&tray);
+}
+
+int corner(POINT p, HMONITOR monitor, int tolerance) {
+    MONITORINFO mi{};
+    mi.cbSize = sizeof mi;
+    if (!GetMonitorInfoW(monitor,&mi) || !PtInRect(&mi.rcMonitor,p)) return -1;
+    const RECT& r = mi.rcMonitor;
+    int x = p.x < r.left+tolerance ? 0 : p.x >= r.right-tolerance ? 1 : -1;
+    int y = p.y < r.top+tolerance ? 0 : p.y >= r.bottom-tolerance ? 2 : -1;
+    return x < 0 || y < 0 ? -1 : x+y;
+}
+
+// Only request a compositor wakeup while a window is moving. Never wait
+// for DWM on the hook thread, or queue multiple frames for a slow window.
+constexpr UINT frameEvent=WM_APP+10;
+bool framePending;
+int slideMs=360;
+double clockMs() {
+    static const double scale=[] {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        return 1000.0/f.QuadPart;
+    }();
+    LARGE_INTEGER q;
+    QueryPerformanceCounter(&q);
+    return q.QuadPart*scale;
+}
+DWORD WINAPI nextFrame(void* window) {
+    double startTime=clockMs();
+    if (FAILED(DwmFlush()) || clockMs()-startTime<1) Sleep(5);
+    PostMessageW(static_cast<HWND>(window),frameEvent,0,0);
+    return 0;
+}
+// Window properties disappear when Windows destroys a window. No disk
+// journal, stale HWND lookup or watchdog process is needed after a restart.
+constexpr wchar_t originProp[]=L"PremeNative.Origin.v1";
+constexpr wchar_t stateProp[]=L"PremeNative.Placement.v1";
+void clearOrigin(HWND h) {
+    RemovePropW(h,stateProp);
+    RemovePropW(h,originProp);
+}
+bool remember(const Target& app) {
+    auto x=DWORD(app.initial.left), y=DWORD(app.initial.top);
+    ULONG_PTR packed=(ULONG_PTR(y)<<32)|x;
+    // Store zero separately since a null property looks absent.
+    ULONG_PTR state=app.placement.showCmd==SW_SHOWMAXIMIZED?2:1;
+    if (!packed) {packed=1;state|=4;}
+    if (!SetPropW(app.hwnd,originProp,reinterpret_cast<HANDLE>(packed))) return false;
+    if (SetPropW(app.hwnd,stateProp,reinterpret_cast<HANDLE>(state))) return true;
+    clearOrigin(app.hwnd);
+    return false;
+}
+BOOL CALLBACK recover(HWND h,LPARAM) {
+    auto state=reinterpret_cast<ULONG_PTR>(GetPropW(h,stateProp));
+    auto packed=reinterpret_cast<ULONG_PTR>(GetPropW(h,originProp));
+    if (!packed || (state!=1 && state!=2 && state!=5 && state!=6)) return TRUE;
+    if (state&4) packed=0;
+    if (SetWindowPos(h,nullptr,LONG(packed),LONG(packed>>32),0,0,
+        SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOSIZE|SWP_ASYNCWINDOWPOS)) {
+        if ((state&2) && IsWindowVisible(h)) ShowWindowAsync(h,SW_MAXIMIZE);
+        clearOrigin(h);
+    }
+    return TRUE;
+}
+void discard(Slot& s) {
+    if (s.app.valid()) clearOrigin(s.app.hwnd);
+    s={};
+}
+bool occupied(Slot& s) {
+    if (!s.app.hwnd) return false;
+    if (!s.app.valid()) {discard(s);return false;}
+    if (!IsWindowVisible(s.app.hwnd)) {
+        const auto r=s.app.initial;
+        SetWindowPos(s.app.hwnd,nullptr,r.left,r.top,0,0,
+            SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_ASYNCWINDOWPOS);
+        discard(s);
+        return false;
+    }
+    return true;
+}
+
+void releaseSlot(Slot& slot) {
+    Slot old=slot;
+    discard(slot);
+    if (!old.app.valid() || !IsWindowVisible(old.app.hwnd)) return;
+    HWND h=old.app.hwnd;
+    auto p=old.app.placement;
+    p.flags=WPF_ASYNCWINDOWPLACEMENT;
+    SetWindowPlacement(h,&p);
+}
+
+void restore(Slot& s) {
+    if (!occupied(s)) return;
+    HWND h = s.app.hwnd;
+    RECT cur{};
+    if (!testing && !benchmark && !IsIconic(h) && !IsHungAppWindow(h) &&
+        s.phase!=Phase::preparing && s.app.placement.showCmd!=SW_SHOWMAXIMIZED &&
+        GetWindowRect(h,&cur)) {
+        if (s.returning) return;
+        s.returning=true;
+        s.home={s.app.initial.left,s.app.initial.top};
+        s.from={cur.left,cur.top};
+        s.phase=Phase::sliding;
+        s.opening=true;
+        s.began=clockMs();
+        watch(10);
+    } else releaseSlot(s);
+    if (!testing && !benchmark) SetForegroundWindow(h);
+}
+
+void park(int i, Target app, HMONITOR monitor, bool, bool buttonDrag=false) {
+    if (i < 0 || i >= 4 || !app.valid() || !allowed(app.hwnd,Slide) || (!buttonDrag && IsIconic(app.hwnd))) return;
+    Slot& s = slots[i];
+    if (occupied(s) && s.app.hwnd==app.hwnd && s.phase==Phase::parked) return;
+    if (s.app.hwnd!=app.hwnd) releaseSlot(s);
+    for (auto& other : slots)
+        if (other.app.hwnd == app.hwnd) { app=other.app; discard(other); }
+    if (!remember(app)) return;
+    s = {};
+    s.app = app;
+    s.monitor = monitor;
+    if (IsZoomed(app.hwnd)||IsIconic(app.hwnd)) ShowWindowAsync(app.hwnd,SW_SHOWNORMAL);
+    s.phase = Phase::preparing;
+    s.deadline = GetTickCount64()+1200;
+    watch(10);
+}
+
+void tick() {
+    bool active = false, fast = false;
+    POINT pt{};
+    bool cursor = GetCursorPos(&pt);
+    ULONGLONG now = GetTickCount64();
+    for (int i=0; i<4; ++i) {
+        Slot& s = slots[i];
+        if (!occupied(s)) continue;
+        active = true;
+        HWND h = s.app.hwnd;
+        if (IsHungAppWindow(h)) { releaseSlot(s); continue; }
+        RECT r{};
+        if (!GetWindowRect(h,&r) || IsIconic(h) || IsZoomed(h)) {
+            if (s.phase==Phase::preparing && now<s.deadline) fast=true;
+            else releaseSlot(s);
+            continue;
+        }
+        auto slide=[&](bool open) {
+            s.opening=open;
+            s.from={r.left,r.top};
+            s.began=clockMs();
+            s.phase=Phase::sliding;
+            s.hover=0;
+            fast=true;
+        };
+        if (s.phase==Phase::preparing) {
+            MONITORINFO mi{};
+            mi.cbSize=sizeof mi;
+            if (!GetMonitorInfoW(s.monitor,&mi)) {releaseSlot(s);continue;}
+            RECT b=mi.rcMonitor,a=mi.rcWork;
+            LONG w=r.right-r.left,height=r.bottom-r.top;
+            LONG edge=MulDiv(16,GetDpiForWindow(h),96);
+            LONG size=MulDiv(28,GetDpiForWindow(h),96);
+            LONG x=i&1?a.right-size:a.left,y=i&2?a.bottom-size:a.top;
+            s.oversized=w>=a.right-a.left-24 && height>=a.bottom-a.top-24;
+            RECT frame=r;
+            if (FAILED(DwmGetWindowAttribute(h,DWMWA_EXTENDED_FRAME_BOUNDS,&frame,sizeof frame))) frame=r;
+            s.tucked={i&1?a.right-edge-(frame.left-r.left):a.left+edge-(frame.right-r.left),
+                      i&2?a.bottom-edge-(frame.top-r.top):a.top+edge-(frame.bottom-r.top)};
+            s.shown={i&1?a.right-w:a.left,i&2?a.bottom-height:a.top};
+            if (height>a.bottom-a.top) s.shown.y=a.top;
+            if (w>a.right-a.left) s.shown.x=a.left;
+            s.hoverRect={i&1?x:b.left,i&2?y:b.top,
+                         i&1?b.right:x+size,i&2?b.bottom:y+size};
+            s.armed=cursor&&!PtInRect(&s.hoverRect,pt);
+            slide(false);
+        }
+        if (s.phase==Phase::sliding) {
+            POINT dest=s.returning?s.home:s.opening?s.shown:s.tucked;
+            double t=(testing || reducedMotion)?1.0:(clockMs()-s.began)/slideMs;
+            if (t>1) t=1;
+            double f=t*t*(3-2*t);
+            bool raise=s.opening && r.left==s.from.x && r.top==s.from.y;
+            if (!SetWindowPos(h,raise?HWND_TOP:nullptr,
+                s.from.x+LONG((dest.x-s.from.x)*f),s.from.y+LONG((dest.y-s.from.y)*f),0,0,
+                SWP_NOSIZE|SWP_NOACTIVATE|SWP_ASYNCWINDOWPOS|(raise?0:SWP_NOZORDER))) {
+                releaseSlot(s); continue;
+            }
+            if (t==1) {
+                if (s.returning) {releaseSlot(s);continue;}
+                s.phase=s.opening?Phase::revealed:Phase::parked;
+                s.deadline=now+350;
+            }
+            fast=true;
+            continue;
+        }
+        POINT expected=s.opening?s.shown:s.tucked;
+        if (now>s.deadline && (abs(r.left-expected.x)>3 || abs(r.top-expected.y)>3)) {
+            // A user moving a revealed window detaches it at its new position.
+            if (s.phase==Phase::revealed && MonitorFromRect(&r,MONITOR_DEFAULTTONULL)) discard(s);
+            else releaseSlot(s);
+            continue;
+        }
+        if (!cursor || testing || benchmark || paused || (GetAsyncKeyState(VK_LBUTTON)&0x8000)) { s.hover=0; continue; }
+        if (s.phase==Phase::revealed) {
+            InflateRect(&r,10,10);
+            if ((PtInRect(&r,pt) && (!s.oversized || corner(pt,s.monitor,32)<0))||PtInRect(&s.hoverRect,pt)) s.hover=0;
+            else {
+                fast=true;
+                if (!s.hover) s.hover=now;
+                if (now-s.hover>=150) slide(false);
+            }
+            continue;
+        }
+        if (!PtInRect(&s.hoverRect,pt)) { s.armed = true; s.hover = 0; continue; }
+        if (!s.armed) continue;
+        fast = true;
+        if (!s.hover) s.hover = now;
+        if (now-s.hover >= 65) slide(true);
+    }
+    // Slow fallback for manual taskbar restores. Raw pointer movement wakes
+    // the hover test immediately; no need to poll continuously at frame rate.
+    if (!testing) for (auto& s:slots) if (s.phase==Phase::sliding) {
+        if (!framePending) framePending=QueueUserWorkItem(nextFrame,host,WT_EXECUTEDEFAULT);
+        watch(framePending?250:10);
+        return;
+    }
+    watch(!active ? 0 : fast ? 10 : 100);
+}
+
+void CALLBACK moved(HWINEVENTHOOK, DWORD event, HWND h, LONG object, LONG, DWORD, DWORD) {
+    if (object != OBJID_WINDOW || paused || benchmark || !enabled[Slide]) return;
+    POINT pt{};
+    if (!GetCursorPos(&pt)) return;
+    if (event == EVENT_SYSTEM_MOVESIZESTART) {
+        drag = {};
+        Target candidate;
+        if ((GetAsyncKeyState(VK_LBUTTON)&0x8000) && candidate.capture(h) && GetWindowRect(h,&startRect)) {
+            drag = candidate;
+            start = pt;
+        }
+    } else if (drag.hwnd == h) {
+        Target original = drag;
+        drag = {};
+        RECT endRect{};
+        if (!original.valid() || (GetAsyncKeyState(VK_SHIFT)&0x8000) ||
+            !GetWindowRect(h,&endRect) || EqualRect(&startRect,&endRect) ||
+            (abs(pt.x-start.x)<32 && abs(pt.y-start.y)<32)) return;
+        if ((startRect.left==endRect.left || startRect.right==endRect.right) &&
+            (startRect.top==endRect.top || startRect.bottom==endRect.bottom) &&
+            original.placement.showCmd != SW_SHOWMAXIMIZED) return;
+        HMONITOR mon = MonitorFromPoint(pt,MONITOR_DEFAULTTONEAREST);
+        int i = corner(pt,mon,26);
+        if (i >= 0) park(i,original,mon,true);
+        else for (auto& s:slots) if (s.app.hwnd==h && s.phase==Phase::revealed) discard(s);
+    }
+}
+
+HICON makeIcon() {
+    BYTE mask[32]{};
+    HBITMAP alpha=CreateBitmap(16,16,1,1,mask);
+    DWORD data[256];
+    for (int i=0;i<256;++i) {
+        int x=i%16,y=i/16,a=x<8?x:15-x,b=y<8?y:15-y;
+        data[i]=(a>=2 && b>=2 && a<=6 && b<=6 && (a<4 || b<4))
+            ? (x<8 ? 0xff7ce6c1 : 0xff91bcff) : 0xff172333;
+    }
+    HBITMAP color=CreateBitmap(16,16,1,32,data);
+    ICONINFO icon{TRUE,0,0,alpha,color};
+    HICON result=CreateIconIndirect(&icon);
+    DeleteObject(color);
+    DeleteObject(alpha);
+    return result;
+}
+
+void addTray() {
+    tray.cbSize = sizeof tray;
+    tray.hWnd = host;
+    tray.uID = 1;
+    tray.uFlags = NIF_MESSAGE|NIF_ICON|NIF_TIP;
+    tray.uCallbackMessage = trayMessage;
+    lstrcpynW(tray.szTip,L"Preme Native  •  Ctrl+Alt+1–4   |   Restore all: Ctrl+Alt+0",128);
+    if (Shell_NotifyIconW(NIM_ADD,&tray) || Shell_NotifyIconW(NIM_MODIFY,&tray))
+        KillTimer(host,4);
+    else SetTimer(host,4,2000,nullptr);
+}
+
+Target pinTarget;
+bool pinDesired;
+bool requestPin(HWND h,bool value) {
+    UINT flags=SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER;
+    if (GetWindowThreadProcessId(h,nullptr)!=GetCurrentThreadId()) flags|=SWP_ASYNCWINDOWPOS;
+    return SetWindowPos(h,value?HWND_TOPMOST:HWND_NOTOPMOST,0,0,0,0,flags);
+}
+int pinChecks;
+void verifyPin() {
+    if (pinTarget.valid() && !IsIconic(pinTarget.hwnd)) {
+        bool changed=bool(GetWindowLongPtrW(pinTarget.hwnd,GWL_EXSTYLE)&WS_EX_TOPMOST)==pinDesired;
+        if (!changed && ++pinChecks<4) {
+            requestPin(pinTarget.hwnd,pinDesired);
+            if (!testing) SetTimer(host,6,60,nullptr);
+            return;
+        }
+        if (!testing) statusTip(!changed?L"Pin unavailable":pinDesired?L"Always on top":L"Unpinned");
+    }
+    pinTarget={};
+}
+void pin(HWND h) {
+    Target app;
+    if ((!app.capture(h) && !app.capture(h,false,true)) || !allowed(h,Pin)) return;
+    pinDesired=!(GetWindowLongPtrW(h,GWL_EXSTYLE)&WS_EX_TOPMOST);
+    pinTarget=app;
+    pinChecks=0;
+    requestPin(h,pinDesired);
+    if (!testing) SetTimer(host,6,25,nullptr);
+}
+
+void tile(HWND h,int pos) {
+    if (!allowed(h,Position)) return;
+    MONITORINFO mi{};
+    mi.cbSize=sizeof mi;
+    if (!GetMonitorInfoW(MonitorFromWindow(h,MONITOR_DEFAULTTONEAREST),&mi)) return;
+    RECT r=mi.rcWork;
+    int x=(r.left+r.right)/2, y=(r.top+r.bottom)/2;
+    if (pos<6) { if (pos&1) r.left=x; else r.right=x; }
+    if (pos<4 || pos>=6) { if (pos==2 || pos==3 || pos==7) r.top=y; else r.bottom=y; }
+    if (IsZoomed(h)) {
+        WINDOWPLACEMENT p{};
+        p.length=sizeof p;
+        if (!GetWindowPlacement(h,&p)) return;
+        OffsetRect(&r,mi.rcMonitor.left-mi.rcWork.left,mi.rcMonitor.top-mi.rcWork.top);
+        p.rcNormalPosition=r;
+        p.flags=WPF_ASYNCWINDOWPLACEMENT;
+        p.showCmd=SW_SHOWNORMAL;
+        SetWindowPlacement(h,&p);
+        return;
+    }
+    SetWindowPos(h,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,
+        SWP_ASYNCWINDOWPOS|SWP_NOZORDER|SWP_NOACTIVATE);
+}
+
+struct Gesture {
+    Target app{};
+    POINT origin{};
+    int hit{};
+    ULONGLONG time{};
+};
+Gesture press, middle;
+POINT taskPoint;
+bool inMenu;
+void menu(HWND target=nullptr);
+HHOOK buttons;
+void inputSettings() {
+    RAWINPUTDEVICE devices[]={{1,2,RIDEV_INPUTSINK,host},{1,6,RIDEV_INPUTSINK,host}};
+    if (buttons || benchmark) { devices[0].dwFlags=RIDEV_REMOVE; devices[0].hwndTarget=nullptr; }
+    if (legacy || !enabled[EscapeClose]) { devices[1].dwFlags=RIDEV_REMOVE; devices[1].hwndTarget=nullptr; }
+    if (!RegisterRawInputDevices(devices,2,sizeof(RAWINPUTDEVICE))) {
+        startupError=61;
+        notify(L"Windows could not enable input gestures.");
+    }
+}
+
+void toggle(int i) {
+    DWORD value=enabled[i]=!enabled[i];
+    if (RegSetKeyValueW(HKEY_CURRENT_USER,settingsKey,features[i].key,REG_DWORD,&value,sizeof value)!=ERROR_SUCCESS)
+        notify(L"Preference could not be saved.");
+    if (i==EscapeClose) inputSettings();
+}
+
+// Allocate the native settings controls only while the panel is open.
+HWND panel;
+HFONT bodyFont, headingFont;
+HBRUSH surface;
+const wchar_t* promptText;
+int promptResult;
+bool chooseInstall;
+int scale(HWND h,int n) { return MulDiv(n,GetDpiForWindow(h),96); }
+LRESULT CALLBACK panelProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
+    switch(msg) {
+    case WM_CREATE: {
+        surface=CreateSolidBrush(RGB(20,24,31));
+        bodyFont=CreateFontW(-scale(h,15),0,0,0,FW_MEDIUM,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
+        headingFont=CreateFontW(-scale(h,24),0,0,0,FW_SEMIBOLD,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
+        int controls=promptText?(chooseInstall?3:1):Count;
+        const wchar_t* choices[]={chooseInstall?L"Install":L"OK",L"Run portable",L"Cancel"};
+        for (int i=0;i<controls;++i) {
+            bool prompt=promptText!=nullptr;
+            CreateWindowExW(0,L"BUTTON",prompt?choices[i]:features[i].label,WS_VISIBLE|WS_CHILD|WS_TABSTOP|BS_OWNERDRAW,
+                scale(h,prompt?20+i*132:20),scale(h,prompt?164:96+42*i),scale(h,prompt?124:390),scale(h,38),h,
+                reinterpret_cast<HMENU>(INT_PTR(i+1)),GetModuleHandleW(nullptr),nullptr);
+        }
+        BOOL dark=TRUE;
+        DwmSetWindowAttribute(h,20,&dark,sizeof dark);
+        return 0;
+    }
+    case WM_ERASEBKGND: return 1;
+    case WM_CTLCOLORBTN: return reinterpret_cast<LRESULT>(surface);
+    case WM_PRINTCLIENT:
+    case WM_PAINT: {
+        PAINTSTRUCT ps{};
+        if (msg==WM_PRINTCLIENT) GetClientRect(h,&ps.rcPaint);
+        HDC dc=msg==WM_PRINTCLIENT?reinterpret_cast<HDC>(w):BeginPaint(h,&ps);
+        FillRect(dc,&ps.rcPaint,surface);
+        SetBkMode(dc,TRANSPARENT);
+        auto prev=SelectObject(dc,headingFont);
+        SetTextColor(dc,RGB(232,238,247));
+        const wchar_t* label=promptText?title:L"Window gestures";
+        TextOutW(dc,scale(h,22),scale(h,16),label,lstrlenW(label));
+        SelectObject(dc,bodyFont);
+        SetTextColor(dc,RGB(151,191,207));
+        label=legacy?L"Legacy Preme active · Ctrl+Alt+1–4 for corners":L"Ctrl+Alt+1–4   Park or restore     ·     0   Restore all";
+        if (promptText) {
+            RECT content{scale(h,22),scale(h,58),scale(h,407),scale(h,158)};
+            DrawTextW(dc,promptText,-1,&content,DT_WORDBREAK|DT_NOPREFIX);
+        } else TextOutW(dc,scale(h,23),scale(h,56),label,lstrlenW(label));
+        SelectObject(dc,prev);
+        if (msg==WM_PAINT) EndPaint(h,&ps);
+        return 0;
+    }
+    case WM_DRAWITEM: {
+        auto d=reinterpret_cast<DRAWITEMSTRUCT*>(l);
+        int i=int(d->CtlID)-1;
+        if (i<0 || i>=Count) break;
+        HDC dc=d->hDC;
+        int save=SaveDC(dc);
+        RECT r=d->rcItem;
+        FillRect(dc,&r,surface);
+        SelectObject(dc,GetStockObject(NULL_PEN));
+        SelectObject(dc,GetStockObject(DC_BRUSH));
+        SetDCBrushColor(dc,(d->itemState&ODS_SELECTED)?RGB(50,67,83):RGB(32,39,50));
+        RoundRect(dc,0,0,r.right,r.bottom,scale(h,14),scale(h,14));
+        SelectObject(dc,bodyFont);
+        SetBkMode(dc,TRANSPARENT);
+        SetTextColor(dc,RGB(219,227,237));
+        if (promptText) {
+            wchar_t text[32]{};
+            GetWindowTextW(d->hwndItem,text,32);
+            if (!i) SetTextColor(dc,RGB(104,216,181));
+            DrawTextW(dc,text,-1,&r,DT_SINGLELINE|DT_VCENTER|DT_CENTER);
+            if (d->itemState&ODS_FOCUS) DrawFocusRect(dc,&r);
+            RestoreDC(dc,save);
+            return TRUE;
+        }
+        r.left=scale(h,12);
+        DrawTextW(dc,features[i].label,-1,&r,DT_SINGLELINE|DT_VCENTER);
+        bool on=enabled[i];
+        SetDCBrushColor(dc,on?RGB(104,216,181):RGB(87,99,118));
+        int x=r.right-scale(h,52), y=scale(h,9), size=scale(h,20);
+        RoundRect(dc,x,y,x+scale(h,38),y+size,size,size);
+        x+=scale(h,on?21:3);
+        y+=scale(h,3);
+        SetDCBrushColor(dc,on?RGB(19,40,38):RGB(220,226,237));
+        Ellipse(dc,x,y,x+scale(h,14),y+scale(h,14));
+        if (d->itemState&ODS_FOCUS) DrawFocusRect(dc,&d->rcItem);
+        RestoreDC(dc,save);
+        return TRUE;
+    }
+    case WM_COMMAND:
+        if (promptText) {
+            if (l && HIWORD(w)==BN_CLICKED) promptResult=LOWORD(w);
+            DestroyWindow(h);
+            return 0;
+        }
+        if (!l && LOWORD(w)==IDCANCEL) { DestroyWindow(h); return 0; }
+        if (l && LOWORD(w)>=1 && LOWORD(w)<=Count && HIWORD(w)==BN_CLICKED) {
+            toggle(LOWORD(w)-1);
+            InvalidateRect(reinterpret_cast<HWND>(l),nullptr,FALSE);
+        }
+        return 0;
+    case WM_DESTROY:
+        DeleteObject(surface);
+        DeleteObject(bodyFont);
+        DeleteObject(headingFont);
+        panel=nullptr;
+        return 0;
+    }
+    return DefWindowProcW(h,msg,w,l);
+}
+
+#include "guard.h"
+#include "desk.h"
+void settings() {
+    if (!promptText) {desk::show();return;}
+    if (panel) { ShowWindow(panel,SW_RESTORE); SetForegroundWindow(panel); return; }
+    POINT pt{};
+    GetCursorPos(&pt);
+    MONITORINFO mi{};
+    mi.cbSize=sizeof mi;
+    GetMonitorInfoW(MonitorFromPoint(pt,MONITOR_DEFAULTTONEAREST),&mi);
+    RECT a=mi.rcWork;
+    DWORD style=WS_CAPTION|WS_SYSMENU|WS_CLIPCHILDREN;
+    panel=CreateWindowExW(WS_EX_COMPOSITED,L"PremeNativeSettings",title,style,a.left,a.top,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    if (!panel) return;
+    RECT r{0,0,scale(panel,430),scale(panel,promptText?222:534)};
+    AdjustWindowRectExForDpi(&r,style,FALSE,0,GetDpiForWindow(panel));
+    int width=r.right-r.left,height=r.bottom-r.top;
+    SetWindowPos(panel,HWND_TOP,(a.left+a.right-width)/2,(a.top+a.bottom-height)/2,width,height,SWP_NOACTIVATE);
+    ShowWindow(panel,SW_SHOW);
+    UpdateWindow(panel);
+    SetForegroundWindow(panel);
+}
+
+int prompt(const wchar_t* message,bool choice=false) {
+    promptText=message;
+    chooseInstall=choice;
+    promptResult=0;
+    settings();
+    if (panel) SetFocus(GetDlgItem(panel,1));
+    MSG m;
+    while (panel && GetMessageW(&m,nullptr,0,0)>0) {
+        if (m.message==WM_KEYDOWN && m.wParam==VK_ESCAPE) { DestroyWindow(panel); break; }
+        if (m.message==WM_KEYDOWN && m.wParam==VK_RETURN) {
+            HWND focus=GetFocus();
+            if (IsChild(panel,focus)) SendMessageW(focus,BM_CLICK,0,0);
+            continue;
+        }
+        if (!IsDialogMessageW(panel,&m)) { TranslateMessage(&m); DispatchMessageW(&m); }
+    }
+    promptText=nullptr;
+    return promptResult;
+}
+
+int caption(HWND h,POINT p) {
+    RECT r{};
+    if (!GetWindowRect(h,&r) || p.y<r.top || p.y>=r.top+MulDiv(52,GetDpiForWindow(h),96)) return 0;
+    DWORD_PTR hit=HTCLIENT;
+    if (!SendMessageTimeoutW(h,WM_NCHITTEST,0,MAKELPARAM(p.x,p.y),
+        SMTO_ABORTIFHUNG|SMTO_BLOCK,32,&hit)) hit=HTCLIENT;
+    if (hit==HTCAPTION || hit==HTMAXBUTTON || hit==HTMINBUTTON || hit==HTCLOSE) return int(hit);
+    // Custom Chromium title bars often expose their caption buttons as client content.
+    if (hit==HTCLIENT && p.y<r.top+MulDiv(IsZoomed(h)?46:38,GetDpiForWindow(h),96)) {
+        int edge=MulDiv(r.right-p.x,96,GetDpiForWindow(h));
+        if (edge>0 && edge<=138) return edge<=46?HTCLOSE:edge<=92?HTMAXBUTTON:HTMINBUTTON;
+    }
+    return 0;
+}
+
+int throwCorner(POINT from,POINT to,HMONITOR mon) {
+    MONITORINFO mi{};
+    mi.cbSize=sizeof mi;
+    int dx=to.x-from.x,dy=to.y-from.y;
+    if (GetMonitorInfoW(mon,&mi)) {
+        const RECT& r=mi.rcMonitor;
+        int x=(to.x-r.left)*100/(r.right-r.left);
+        int y=(to.y-r.top)*100/(r.bottom-r.top);
+        // A drop near a screen corner wins even if the title bar was already
+        // alongside that edge. Short diagonal flicks use both direction signs.
+        if ((x<25 || x>=75) && (y<25 || y>=75))
+            return (x>=50?1:0)+(y>=50?2:0);
+    }
+    if (abs(dx)>=10 && abs(dy)>=10) return (dx>0?1:0)+(dy>0?2:0);
+    return abs(dx)>abs(dy)?(dx<0?0:3):(dy<0?1:2);
+}
+
+void finishPress(POINT point) {
+    Gesture g=press;
+    press={};
+    KillTimer(host,2);
+    if (!g.app.valid() || paused) return;
+    int dx=point.x-g.origin.x, dy=point.y-g.origin.y;
+    if (abs(dx)<22 && abs(dy)<22) return;
+    if (GetAsyncKeyState(VK_SHIFT)&0x8000) return;
+    if (g.hit==HTMINBUTTON && enabled[Slide]) {
+        // Let a normal click, including small drift within the button, pass through.
+        if (PtInRect(&g.app.initial,point) && caption(g.app.hwnd,point)==HTMINBUTTON) return;
+        HMONITOR mon=MonitorFromPoint(point,MONITOR_DEFAULTTONEAREST);
+        park(throwCorner(g.origin,point,mon),g.app,mon,false,true);
+    } else if (g.hit==HTMAXBUTTON && enabled[Position]) {
+        int pos=abs(dx)>2*abs(dy)? (dx<0?4:5) : abs(dy)>2*abs(dx)? (dy<0?6:7) :
+            (dx>0?1:0)+(dy>0?2:0);
+        tile(g.app.hwnd,pos);
+    }
+}
+
+// Keep the hook constant-time. The UI thread does hit testing and window
+// management outside the callback, using the coordinates of the actual event.
+constexpr UINT buttonEvent=WM_APP+8;
+LRESULT CALLBACK mouseButton(int code,WPARAM msg,LPARAM l) {
+    if (guard::active) {
+        if (code==HC_ACTION && msg==WM_MOUSEMOVE) {
+            const auto* event=reinterpret_cast<MSLLHOOKSTRUCT*>(l);
+            guard::movement(event->pt,event->flags);
+        }
+        return CallNextHookEx(nullptr,code,msg,l);
+    }
+    if (code==HC_ACTION && msg==WM_MOUSEMOVE && hasCorners && !paused && !inMenu && !legacy && !cornerWatching) {
+        cornerWatching=true;
+        SetTimer(host,11,45,nullptr);
+    }
+    if (code==HC_ACTION && msg==WM_MOUSEMOVE && press.hit==HTCAPTION) {
+        POINT p=reinterpret_cast<MSLLHOOKSTRUCT*>(l)->pt;
+        if (abs(p.x-press.origin.x)>6 || abs(p.y-press.origin.y)>6) press={};
+    }
+    if (code==HC_ACTION && msg==WM_MOUSEMOVE && interval && !paused) {
+        // Capture leaving a parked corner even on a fast out-and-back sweep
+        // between two timer ticks. Keep all monitor queries out of the hook.
+        POINT pt=reinterpret_cast<MSLLHOOKSTRUCT*>(l)->pt;
+        for (auto& s:slots) if (s.app.hwnd && !PtInRect(&s.hoverRect,pt)) {
+            s.armed=true;
+            if (s.phase==Phase::parked) s.hover=0;
+        }
+        if (interval==100) watch(10);
+    }
+    if (code==HC_ACTION && !paused && !inMenu && !legacy &&
+        (msg==WM_LBUTTONDOWN || msg==WM_LBUTTONUP || msg==WM_MBUTTONDOWN ||
+         msg==WM_MBUTTONUP || msg==WM_RBUTTONUP || msg==WM_MOUSEWHEEL)) {
+        auto event=reinterpret_cast<MSLLHOOKSTRUCT*>(l);
+        POINT pt=event->pt;
+        PostMessageW(host,buttonEvent,MAKEWPARAM(msg,HIWORD(event->mouseData)),MAKELPARAM(pt.x,pt.y));
+    }
+    return CallNextHookEx(nullptr,code,msg,l);
+}
+
+void startPress(POINT p) {
+    KillTimer(host,2);
+    press={};
+    HWND h=GetAncestor(WindowFromPoint(p),GA_ROOT);
+    Target app;
+    RECT bounds{};
+    if (!GetWindowRect(h,&bounds) || p.y>bounds.top+MulDiv(52,GetDpiForWindow(h),96)) return;
+    if (!app.capture(h) && !app.capture(h,false,true)) return;
+    int hit=caption(h,p);
+    if (hit!=HTCAPTION && !(GetWindowLongPtrW(h,GWL_STYLE)&WS_MINIMIZEBOX)) return;
+    if ((hit==HTCAPTION && enabled[Pin]) || (hit==HTMINBUTTON && enabled[Slide]) ||
+        (hit==HTMAXBUTTON && enabled[Position])) {
+        press={app,p,hit,GetTickCount64()};
+        if (hit==HTCAPTION) SetTimer(host,2,480,nullptr);
+    }
+}
+
+void mouseAction(POINT p,USHORT flags,short delta);
+void input(LPARAM l) {
+    if (paused || inMenu) return;
+    RAWINPUT data{};
+    UINT size=sizeof data;
+    if (GetRawInputData(reinterpret_cast<HRAWINPUT>(l),RID_INPUT,&data,&size,sizeof(RAWINPUTHEADER))==UINT(-1)) return;
+    if (data.header.dwType==RIM_TYPEKEYBOARD) {
+        static ULONGLONG esc=0;
+        static HWND previous;
+        if (enabled[EscapeClose] && data.data.keyboard.VKey==VK_ESCAPE && (data.data.keyboard.Flags&RI_KEY_BREAK)) {
+            HWND h=GetForegroundWindow();
+            ULONGLONG now=GetTickCount64();
+            Target app;
+            if (h==previous && now-esc<350 && app.capture(h) && allowed(h,EscapeClose)) {
+                PostMessageW(h,WM_CLOSE,0,0);
+                previous=nullptr;
+            } else previous=h;
+            esc=now;
+        }
+        return;
+    }
+    if (data.header.dwType!=RIM_TYPEMOUSE) return;
+    if (!buttons && interval==100 && (data.data.mouse.lLastX || data.data.mouse.lLastY)) watch(10);
+    if (benchmark || legacy) return;
+    auto flags=data.data.mouse.usButtonFlags;
+    if (!flags) return;
+    if (!buttons && (flags&(RI_MOUSE_LEFT_BUTTON_UP|RI_MOUSE_LEFT_BUTTON_DOWN))) {
+        POINT pt{};
+        if (GetCursorPos(&pt)) {
+            if (flags&RI_MOUSE_LEFT_BUTTON_DOWN) startPress(pt);
+            if (flags&RI_MOUSE_LEFT_BUTTON_UP) finishPress(pt);
+        }
+    }
+    if (!(flags&(RI_MOUSE_MIDDLE_BUTTON_DOWN|RI_MOUSE_MIDDLE_BUTTON_UP|
+        RI_MOUSE_RIGHT_BUTTON_UP|RI_MOUSE_WHEEL))) return;
+    POINT p{};
+    if (!GetCursorPos(&p)) return;
+    mouseAction(p,flags,short(data.data.mouse.usButtonData));
+}
+void mouseAction(POINT p,USHORT flags,short delta) {
+    HWND h=GetAncestor(WindowFromPoint(p),GA_ROOT);
+    wchar_t cls[64]{};
+    GetClassNameW(h,cls,64);
+    if (!lstrcmpW(cls,L"Shell_TrayWnd") || !lstrcmpW(cls,L"Shell_SecondaryTrayWnd")) {
+        if ((flags&RI_MOUSE_WHEEL) && enabled[Volume]) {
+            int command=delta>0?APPCOMMAND_VOLUME_UP:APPCOMMAND_VOLUME_DOWN;
+            PostMessageW(GetShellWindow(),WM_APPCOMMAND,reinterpret_cast<WPARAM>(host),MAKELPARAM(0,command));
+        }
+        if ((flags&RI_MOUSE_RIGHT_BUTTON_UP) && enabled[CursorUp] && !(GetAsyncKeyState(VK_SHIFT)&0x8000)) {
+            taskPoint=p;
+            SetTimer(host,3,200,nullptr);
+        }
+        return;
+    }
+    if ((flags&RI_MOUSE_WHEEL) && !enabled[WheelMin] && !enabled[WheelMax]) return;
+    Target app;
+    if (!app.capture(h)) return;
+    int hit=caption(h,p);
+    if (hit==HTCAPTION && enabled[MiddleClose] && allowed(h,MiddleClose)) {
+        if (flags&RI_MOUSE_MIDDLE_BUTTON_DOWN) middle={app,p,hit,GetTickCount64()};
+        if ((flags&RI_MOUSE_MIDDLE_BUTTON_UP) && middle.app.hwnd==h && GetTickCount64()-middle.time<400) {
+            PostMessageW(h,WM_CLOSE,0,0);
+            middle={};
+        }
+    }
+    if (hit==HTCAPTION && (flags&RI_MOUSE_WHEEL)) {
+        if (delta>0 && enabled[WheelMax] && allowed(h,WheelMax)) ShowWindowAsync(h,SW_MAXIMIZE);
+        if (delta<0 && enabled[WheelMin] && allowed(h,WheelMin)) ShowWindowAsync(h,SW_MINIMIZE);
+    }
+    if (hit==HTCLOSE && (flags&RI_MOUSE_RIGHT_BUTTON_UP) && enabled[Options] && allowed(h,Options))
+        PostMessageW(host,WM_APP+5,reinterpret_cast<WPARAM>(h),0);
+}
+
+#include "rules.h"
+void desk::editRulesAction(int id) {
+    if(id==2) editRules();
+    if(id==3) {loadRules();statusTip(L"Rules reloaded");}
+    if(id==5) pauseGestures();
+}
+
+struct MenuRow { wchar_t text[128]; bool nested,checked; };
+MenuRow rows[48];
+int rowCount;
+HBRUSH menuColor;
+HFONT menuFont;
+int menuDpi=96;
+int units(int n) { return MulDiv(n,menuDpi,96); }
+
+void styleMenu(HMENU m) {
+    MENUINFO info{};
+    info.cbSize=sizeof info;
+    info.fMask=MIM_BACKGROUND;
+    info.hbrBack=menuColor;
+    SetMenuInfo(m,&info);
+    for (int i=0;i<GetMenuItemCount(m) && rowCount<48;++i) {
+        MENUITEMINFOW item{};
+        item.cbSize=sizeof item;
+        item.fMask=MIIM_FTYPE|MIIM_STATE|MIIM_SUBMENU;
+        if (!GetMenuItemInfoW(m,i,TRUE,&item)) continue;
+        auto& row=rows[rowCount++];
+        row.text[0]=0;
+        GetMenuStringW(m,i,row.text,128,MF_BYPOSITION);
+        row.nested=item.hSubMenu!=nullptr;
+        row.checked=(item.fState&MFS_CHECKED)!=0;
+        if (row.nested) styleMenu(item.hSubMenu);
+        item.fMask=MIIM_FTYPE|MIIM_DATA;
+        item.fType=MFT_OWNERDRAW;
+        item.dwItemData=reinterpret_cast<ULONG_PTR>(&row);
+        SetMenuItemInfoW(m,i,TRUE,&item);
+    }
+}
+void paintRow(DRAWITEMSTRUCT& d) {
+    auto& row=*reinterpret_cast<MenuRow*>(d.itemData);
+    int save=SaveDC(d.hDC);
+    RECT r=d.rcItem;
+    bool selected=(d.itemState&ODS_SELECTED) && !(d.itemState&ODS_DISABLED);
+    SetDCBrushColor(d.hDC,selected?RGB(41,59,71):RGB(23,29,38));
+    FillRect(d.hDC,&r,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+    SetBkMode(d.hDC,TRANSPARENT);
+    SelectObject(d.hDC,menuFont);
+    SetTextColor(d.hDC,RGB(103,210,180));
+    constexpr UINT flags=DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX;
+    r.left+=units(10);
+    r.right-=units(17);
+    if (row.checked) DrawTextW(d.hDC,L"✓",1,&r,flags);
+    if (row.nested) DrawTextW(d.hDC,L"›",1,&r,flags|DT_RIGHT);
+    r.left+=units(20);
+    int n=0;
+    while (row.text[n] && row.text[n]!=L'\t') ++n;
+    if (row.text[n]) DrawTextW(d.hDC,row.text+n+1,-1,&r,flags|DT_RIGHT);
+    SetTextColor(d.hDC,(d.itemState&ODS_DISABLED)?RGB(138,155,170):RGB(208,222,231));
+    DrawTextW(d.hDC,row.text,n,&r,flags);
+    RestoreDC(d.hDC,save);
+}
+
+void menu(HWND target) {
+    if (inMenu) return;
+    inMenu=true;
+    Target foreground;
+    if (!foreground.capture(target?target:GetForegroundWindow()) && !foreground.capture(lastApp)) foreground={};
+    HMENU m = CreatePopupMenu();
+    AppendMenuW(m,MF_GRAYED,0,L"Preme Native    /    Park or restore");
+    AppendMenuW(m,MF_SEPARATOR,0,nullptr);
+    for (int i=0;i<4;++i) {
+        wchar_t label[128];
+        bool used = occupied(slots[i]);
+        swprintf_s(label,L"%s   ·   %s\t%s%d",names[i],used?L"Restore":L"Park active window",
+            shortcuts[i+1]?L"Ctrl+Alt+":L"Slot ",i+1);
+        AppendMenuW(m,MF_STRING,1+i,label);
+    }
+    AppendMenuW(m,MF_SEPARATOR,0,nullptr);
+    AppendMenuW(m,MF_STRING,5,shortcuts[0]?L"Restore all\tCtrl+Alt+0":L"Restore all");
+    AppendMenuW(m,foreground.valid()?MF_STRING:MF_GRAYED,8,L"Toggle always on top");
+    HMENU positions=CreatePopupMenu();
+    const wchar_t* tiles[]={names[0],names[1],names[2],names[3],L"Left half",L"Right half",L"Top half",L"Bottom half"};
+    for (int i=0;i<8;++i) AppendMenuW(positions,MF_STRING,30+i,tiles[i]);
+    AppendMenuW(m,MF_POPUP|(foreground.valid()?0:MF_GRAYED),reinterpret_cast<UINT_PTR>(positions),L"Position window");
+    HMENU settings=CreatePopupMenu();
+    for (int i=0;i<Count;++i) AppendMenuW(settings,enabled[i]?MF_CHECKED:MF_STRING,10+i,features[i].label);
+    AppendMenuW(m,MF_POPUP,reinterpret_cast<UINT_PTR>(settings),L"Gestures");
+    HMENU motion=CreatePopupMenu();
+    const wchar_t* speeds[]={L"Quick   ·   240 ms",L"Smooth   ·   360 ms",L"Gentle   ·   480 ms"};
+    for (int i=0;i<3;++i) AppendMenuW(m,slideMs==240+i*120?MF_CHECKED:MF_STRING,40+i,speeds[i]);
+    AppendMenuW(m,MF_POPUP,reinterpret_cast<UINT_PTR>(motion),L"Slide speed");
+    AppendMenuW(m,MF_STRING,9,L"Open settings…");
+    AppendMenuW(m,guard::enabled?MF_CHECKED:MF_STRING,45,L"ScreenGuard\tCtrl+Space");
+    AppendMenuW(m,MF_STRING,46,L"Black out now");
+    AppendMenuW(m,MF_STRING,43,L"Edit shortcuts and app rules…");
+    AppendMenuW(m,MF_STRING,44,L"Reload rules");
+    AppendMenuW(m,paused?MF_CHECKED:MF_STRING,6,L"Pause gestures");
+    AppendMenuW(m,MF_STRING,7,L"Restore all and exit");
+    POINT p{};
+    GetCursorPos(&p);
+    rowCount=0;
+    menuDpi=GetDpiForWindow(host);
+    menuColor=CreateSolidBrush(RGB(23,29,38));
+    menuFont=CreateFontW(-units(15),0,0,0,FW_MEDIUM,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
+    styleMenu(m);
+    SetForegroundWindow(host);
+    int id = TrackPopupMenu(m,TPM_RETURNCMD|TPM_RIGHTBUTTON|TPM_NOANIMATION,p.x,p.y,0,host,nullptr);
+    DestroyMenu(m);
+    DeleteObject(menuFont);
+    DeleteObject(menuColor);
+    inMenu=false;
+    PostMessageW(host,WM_NULL,0,0);
+    if (id >= 1 && id <= 4) {
+        if (occupied(slots[id-1])) restore(slots[id-1]);
+        else if (foreground.valid()) park(id-1,foreground,MonitorFromWindow(foreground.hwnd,MONITOR_DEFAULTTONEAREST),false);
+        else notify(L"Focus a window and press Ctrl+Alt+1, 2, 3 or 4.");
+    }
+    if (id == 5) for (auto& s:slots) releaseSlot(s);
+    if (id == 6) pauseGestures();
+    if (id == 7) { DestroyWindow(host);return; }
+    if (id == 8 && foreground.valid()) pin(foreground.hwnd);
+    if (id == 9) ::settings();
+    if (id == 45) guard::toggleShield();
+    if (id == 46) guard::begin();
+    if (id == 43) editRules();
+    if (id == 44) loadRules();
+    if (id>=40 && id<=42) {
+        DWORD value=slideMs=240+(id-40)*120;
+        RegSetKeyValueW(HKEY_CURRENT_USER,settingsKey,L"SlideMs",REG_DWORD,&value,sizeof value);
+    }
+    if (id>=30 && id<38 && foreground.valid()) tile(foreground.hwnd,id-30);
+    if (id>=10 && id<10+Count) {
+        toggle(id-10);
+        if (panel) InvalidateRect(GetDlgItem(panel,id-9),nullptr,FALSE);
+    }
+    guard::refresh();
+}
+
+LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
+    if (taskbarCreated && msg == taskbarCreated) { addTray(); return 0; }
+    switch (msg) {
+    case frameEvent:
+        framePending=false;
+        tick();
+        return 0;
+    case WM_MEASUREITEM: {
+        auto item=reinterpret_cast<MEASUREITEMSTRUCT*>(l);
+        if (item->CtlType!=ODT_MENU || !item->itemData) break;
+        item->itemWidth=units(365);
+        item->itemHeight=units(reinterpret_cast<MenuRow*>(item->itemData)->text[0]?34:6);
+        return TRUE;
+    }
+    case WM_DRAWITEM: {
+        auto item=reinterpret_cast<DRAWITEMSTRUCT*>(l);
+        if (item->CtlType!=ODT_MENU || !item->itemData) break;
+        paintRow(*item);
+        return TRUE;
+    }
+    case WM_TIMER:
+        if (w==20) {guard::idle();return 0;}
+        if (w==21) {guard::tickGuard();return 0;}
+        if (w==24) {guard::arrows(false);return 0;}
+        if (w==11) { if(!guard::active) hotCorner(); return 0; }
+        if (w==12) { sendPending(); return 0; }
+        if (w==6) { KillTimer(host,6); verifyPin(); return 0; }
+        if (w==4) { addTray(); return 0; }
+        if (w==5 && !legacyRunning()) {
+            KillTimer(host,5);
+            legacy=false;
+            loadRules();
+            inputSettings();
+            if (panel) InvalidateRect(panel,nullptr,FALSE);
+        }
+        if (w==9 && benchmark) { DestroyWindow(host); return 0; }
+        if (w==1) tick();
+        if (w==2) {
+            KillTimer(host,2);
+            POINT p{};
+            if (press.hit==HTCAPTION && press.app.valid() && GetCursorPos(&p) &&
+                abs(p.x-press.origin.x)<5 && abs(p.y-press.origin.y)<5 &&
+                (GetAsyncKeyState(VK_LBUTTON)&0x8000) && !paused) pin(press.app.hwnd);
+        }
+        if (w==3) {
+            KillTimer(host,3);
+            POINT p{};
+            RECT r{};
+            HWND popup=GetForegroundWindow();
+            if (GetCursorPos(&p) && abs(p.x-taskPoint.x)<6 && abs(p.y-taskPoint.y)<6 &&
+                GetWindowRect(popup,&r) && r.bottom<=p.y && p.y-r.bottom<90 &&
+                p.x>=r.left && p.x<r.right && r.bottom-r.top>48) SetCursorPos(p.x,r.bottom-20);
+        }
+        return 0;
+    case WM_APP+5: menu(reinterpret_cast<HWND>(w)); return 0;
+    case WM_APP+6: if (!guard::active) settings(); return 0;
+    case buttonEvent: {
+        POINT pt{short(LOWORD(l)),short(HIWORD(l))};
+        if (paused || inMenu || legacy || guard::active) return 0;
+        switch (LOWORD(w)) {
+        case WM_LBUTTONDOWN: startPress(pt); break;
+        case WM_LBUTTONUP: finishPress(pt); break;
+        case WM_MBUTTONDOWN: mouseAction(pt,RI_MOUSE_MIDDLE_BUTTON_DOWN,0); break;
+        case WM_MBUTTONUP: mouseAction(pt,RI_MOUSE_MIDDLE_BUTTON_UP,0); break;
+        case WM_RBUTTONUP: mouseAction(pt,RI_MOUSE_RIGHT_BUTTON_UP,0); break;
+        case WM_MOUSEWHEEL: mouseAction(pt,RI_MOUSE_WHEEL,short(HIWORD(w))); break;
+        }
+        return 0;
+    }
+    case WM_APP+12:
+        return (guard::enabled?1:0)|(guard::hotkey?2:0)|(guard::active?4:0)|(desk::shortcut()?8:0)|(guard::delay<<8);
+    case WM_APP+9:
+        return w<4 && occupied(slots[w]) ? reinterpret_cast<LRESULT>(slots[w].app.hwnd) : 0;
+    case WM_APP+7: {
+        NOTIFYICONIDENTIFIER icon{};
+        icon.cbSize=sizeof icon;
+        icon.hWnd=host;
+        icon.uID=1;
+        RECT bounds{};
+        int mask=SUCCEEDED(Shell_NotifyIconGetRect(&icon,&bounds))?32:0;
+        for (int i=0;i<5;++i) if (shortcuts[i]) mask|=1<<i;
+        return mask;
+    }
+    case WM_INPUT: if (guard::active) guard::raw(l); else input(l); break;
+    case WM_POWERBROADCAST:
+        if (w==PBT_APMSUSPEND || w==PBT_APMRESUMEAUTOMATIC) guard::clear();
+        return TRUE;
+    case WM_ENDSESSION:
+        if(w) {guard::clear();for(auto& s:slots) releaseSlot(s);}
+        return 0;
+    case WM_SETTINGCHANGE:
+        motionPreference();
+        if (w!=SPI_SETWORKAREA) break;
+        [[fallthrough]];
+    case WM_DISPLAYCHANGE: if(guard::active) guard::clear(); for (auto& s:slots) releaseSlot(s); return 0;
+    case WM_HOTKEY: {
+        if (benchmark) return 0;
+        if (w==59) {if(guard::active) guard::wake();guard::toggleShield();return 0;}
+        if ((w==60 || w==61) && guard::keysUntil) {
+            guard::saveDelay(int(guard::delay)+(w==60?-15:15));
+            guard::arrows(true);
+            if(!guard::active) {wchar_t value[48];guard::delayText(value);statusTip(value);}
+            return 0;
+        }
+        if (!w) { if(guard::active) guard::clear();for (auto& s:slots) releaseSlot(s);return 0; }
+        if (guard::active) {guard::wake();return 0;}
+        if (w>=100 && w<100+keyCount) { action(keys[w-100].command); return 0; }
+        if (w > 4 || paused) return 0;
+        Slot& s = slots[w-1];
+        Target app;
+        if (occupied(s)) restore(s);
+        else if (app.capture(GetForegroundWindow()))
+            park(int(w)-1,app,MonitorFromWindow(app.hwnd,MONITOR_DEFAULTTONEAREST),false);
+        else notify(L"Select a normal, minimizable app window first.");
+        return 0;
+    }
+    case trayMessage:
+        if (l==WM_RBUTTONUP) menu();
+        if (l==WM_LBUTTONUP) settings();
+        return 0;
+    case WM_DESTROY:
+        if (h==host) {
+            guard::clear();
+            if(desk::window) DestroyWindow(desk::window);
+            if (feedback) DestroyWindow(feedback);
+            if (panel) DestroyWindow(panel);
+            if (events) UnhookWinEvent(events);
+            if (buttons) UnhookWindowsHookEx(buttons);
+            unloadModifiers();
+            endPeek();
+            for (auto& s:slots) releaseSlot(s);
+            Shell_NotifyIconW(NIM_DELETE,&tray);
+            PostQuitMessage(0);
+        }
+        return 0;
+    }
+    return DefWindowProcW(h,msg,w,l);
+}
+
+bool waitFor(HWND h,bool minimized) {
+    ULONGLONG end = GetTickCount64()+1800;
+    do {
+        MSG m;
+        while (PeekMessageW(&m,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&m);
+        tick();
+        if (!!IsIconic(h)==minimized) return true;
+        MsgWaitForMultipleObjects(0,nullptr,FALSE,10,QS_ALLINPUT);
+    } while(GetTickCount64()<end);
+    return false;
+}
+
+bool invisibleTestWindow(HWND h) {
+    if (!h || !SetLayeredWindowAttributes(h,0,0,LWA_ALPHA)) return false;
+    BOOL disabled=TRUE;
+    DwmSetWindowAttribute(h,DWMWA_TRANSITIONS_FORCEDISABLED,&disabled,sizeof disabled);
+    ShowWindow(h,SW_SHOWNOACTIVATE);
+    return true;
+}
+
+bool darkPaint(HWND ui) {
+    HDC screen=GetDC(nullptr), dc=CreateCompatibleDC(screen);
+    HBITMAP bitmap=CreateCompatibleBitmap(screen,430,534);
+    auto previous=SelectObject(dc,bitmap);
+    PatBlt(dc,0,0,430,534,WHITENESS);
+    SendMessageW(ui,WM_PRINTCLIENT,reinterpret_cast<WPARAM>(dc),PRF_CLIENT);
+    bool ok=GetPixel(dc,0,0)==RGB(20,24,31) && GetPixel(dc,429,533)==RGB(20,24,31);
+    MenuRow row{L"Restore all",false,false};
+    DRAWITEMSTRUCT d{};
+    d.hDC=dc;
+    d.rcItem={0,0,365,34};
+    d.itemData=reinterpret_cast<ULONG_PTR>(&row);
+    menuFont=bodyFont;
+    for (UINT state : {0u,UINT(ODS_SELECTED),UINT(ODS_DISABLED)}) {
+        d.itemState=state;
+        paintRow(d);
+        ok=ok && GetPixel(dc,2,2)==(state==ODS_SELECTED?RGB(41,59,71):RGB(23,29,38));
+    }
+    SelectObject(dc,previous);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    ReleaseDC(nullptr,screen);
+    return ok;
+}
+
+int selfTest(HINSTANCE inst) {
+    testing = true;
+    slots[0]=slots[1]=slots[2]=slots[3]={};
+    HWND ui=CreateWindowExW(0,L"PremeNativeSettings",title,WS_POPUP,0,0,430,534,nullptr,nullptr,inst,nullptr);
+    if (!ui || !GetDlgItem(ui,Count)) return 75;
+    if (!darkPaint(ui)) return 76;
+    DestroyWindow(ui);
+    promptText=L"Install test";
+    chooseInstall=true;
+    ui=CreateWindowExW(0,L"PremeNativeSettings",title,WS_POPUP,0,0,430,534,nullptr,nullptr,inst,nullptr);
+    if (!ui || !GetDlgItem(ui,3) || !darkPaint(ui)) return 77;
+    DestroyWindow(ui);
+    promptText=nullptr;
+    Binding key{};
+    if (!chord(L"Ctrl+Shift+F9",key) || key.key!=VK_F9 || key.mods!=(MOD_CONTROL|MOD_SHIFT) ||
+        chord(L"Ctrl+Unknown",key)) return 85;
+    for (int j=0;j<10;++j) {
+        HWND tip=CreateWindowExW(WS_EX_LAYERED|WS_EX_NOACTIVATE,L"PremePinStatus",
+            j%2?L"Always on top":L"Unpinned",WS_POPUP,0,0,160,38,nullptr,nullptr,inst,nullptr);
+        if (!tip) return 86;
+        InvalidateRect(tip,nullptr,FALSE);
+        SendMessageW(tip,WM_PAINT,0,0);
+        DestroyWindow(tip);
+    }
+    HWND windows[4]{};
+    for (int i=0;i<4;++i) {
+        HWND h = windows[i] = CreateWindowExW(WS_EX_LAYERED|WS_EX_NOACTIVATE,L"PremeCornersHost",L"Corner test",
+            i==3 ? WS_OVERLAPPEDWINDOW & ~WS_SYSMENU : WS_OVERLAPPEDWINDOW,
+            60+i*25,60,320,200,nullptr,nullptr,inst,nullptr);
+        if (!invisibleTestWindow(h)) return 74;
+        if (!waitFor(h,false)) return 75;
+        if (i==0) {
+            DwmFlush();
+            if (!Target{}.capture(h)) return 88;
+            bool before=GetWindowLongPtrW(h,GWL_EXSTYLE)&WS_EX_TOPMOST;
+            for (int j=0;j<2;++j) {
+                bool expected=j?before:!before;
+                pin(h);
+                if (!pinTarget.valid() || pinDesired!=expected) return 87;
+                auto limit=GetTickCount64()+400;
+                do {
+                    DwmFlush();
+                    MSG m;
+                    while (PeekMessageW(&m,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&m);
+                    if (bool(GetWindowLongPtrW(h,GWL_EXSTYLE)&WS_EX_TOPMOST)==expected) break;
+                    if (pinTarget.valid()) { Sleep(45);verifyPin(); }
+                } while (GetTickCount64()<limit);
+                if (bool(GetWindowLongPtrW(h,GWL_EXSTYLE)&WS_EX_TOPMOST)!=expected) {
+                    fprintf(stderr,"pin failed style %lx visible %d foreground %p target %p\n",
+                        GetWindowLongW(h,GWL_EXSTYLE),IsWindowVisible(h),GetForegroundWindow(),h);
+                    return expected?71:72;
+                }
+                pinTarget={};
+            }
+            Target original;
+            if (!original.capture(h) || !remember(original)) return 91;
+            SetWindowPos(h,nullptr,120,130,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+            recover(h,0);
+            RECT recovered{};
+            if (GetPropW(h,stateProp) || !GetWindowRect(h,&recovered) || !EqualRect(&recovered,&original.initial)) return 92;
+            tile(h,0);
+            RECT r{};
+            GetWindowRect(h,&r);
+            MONITORINFO m{};
+            m.cbSize=sizeof m;
+            GetMonitorInfoW(MonitorFromWindow(h,MONITOR_DEFAULTTONEAREST),&m);
+            if (r.left!=m.rcWork.left || r.top!=m.rcWork.top) return 73;
+        }
+        Target app;
+        if (!app.capture(h)) return 10+i;
+        park(i,app,MonitorFromWindow(h,MONITOR_DEFAULTTONEAREST),i%2);
+        tick();
+        RECT pos{};
+        if (!GetWindowRect(h,&pos)||pos.left!=slots[i].tucked.x||pos.top!=slots[i].tucked.y) return 20+i;
+    }
+    for (auto h:windows) if (IsIconic(h) || !IsWindowEnabled(h)) return 30;
+    DestroyWindow(windows[1]);
+    restore(slots[2]);
+    tick();
+    if (slots[1].app.hwnd || slots[2].app.hwnd) return 31;
+    Target replacement;
+    if (!replacement.capture(windows[2])) return 78;
+    park(0,replacement,MonitorFromWindow(windows[2],MONITOR_DEFAULTTONEAREST),true);
+    tick();
+    if (!waitFor(windows[0],false) || IsIconic(windows[2]) || slots[0].app.hwnd!=windows[2]) return 80;
+    SetWindowPos(windows[2],nullptr,200,200,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+    slots[0].deadline=0;
+    tick();
+    if (slots[0].app.hwnd || !waitFor(windows[2],false)) return 81;
+    for (auto& s:slots) releaseSlot(s);
+    for (int i:{0,2,3}) {
+        if (!waitFor(windows[i],false) || !IsWindowVisible(windows[i])) return 40+i;
+        DestroyWindow(windows[i]);
+    }
+    return 0;
+}
+
+// Per-user installation is the executable itself in the Start menu Programs
+// folder. There is no launcher, service, scheduled task or runtime installer.
+int install(const wchar_t* source,const wchar_t* destination,bool quiet) {
+    if (!lstrcmpiW(source,destination)) return 0;
+    if (!CopyFileW(source,destination,TRUE)) {
+        if (!quiet) prompt(L"Could not install. If already installed, exit Preme Native and remove its previous Start menu executable first.");
+        return 81;
+    }
+    if (!quiet) prompt(L"Installed in Start > Preme Native. Exit the old Preme and disable its PremeStartup task before starting the native version.");
+    return 0;
+}
+}
+
+int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    WNDCLASSW wc{};
+    wc.lpfnWndProc=proc;
+    wc.hInstance=inst;
+    wc.lpszClassName=L"PremeCornersHost";
+    if (!RegisterClassW(&wc)) return 1;
+    motionPreference();
+    WNDCLASSW tip=wc;
+    tip.lpfnWndProc=feedbackProc;
+    tip.lpszClassName=L"PremePinStatus";
+    if (!RegisterClassW(&tip)) return 1;
+    WNDCLASSW screen=wc;
+    screen.lpfnWndProc=guard::proc;
+    screen.lpszClassName=L"PremeScreenGuard";
+    if(!RegisterClassW(&screen))return 1;
+    WNDCLASSW deskClass=wc;
+    deskClass.lpfnWndProc=desk::proc;
+    deskClass.lpszClassName=L"PremeDesk";
+    deskClass.hCursor=LoadCursorW(nullptr,IDC_ARROW);
+    deskClass.hIcon=LoadIconW(inst,MAKEINTRESOURCEW(1));
+    if(!RegisterClassW(&deskClass))return 1;
+    WNDCLASSW ui=wc;
+    ui.lpfnWndProc=panelProc;
+    ui.lpszClassName=L"PremeNativeSettings";
+    ui.hCursor=LoadCursorW(nullptr,IDC_ARROW);
+    if (!RegisterClassW(&ui)) return 1;
+    if (!lstrcmpW(args,L"--test")) return selfTest(inst);
+    if (!lstrcmpW(args,L"--stress") || !lstrcmpW(args,L"--soak")) {
+        DWORD baseGdi=0,baseUser=0;
+        int elevated=0;
+        int rounds=!lstrcmpW(args,L"--soak")?250:25;
+        for (int i=0;i<rounds;++i) {
+            int status=selfTest(inst);
+            if (status) { fprintf(stderr,"round %d code %d\n",i,status);return status; }
+            DWORD gdi=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
+            DWORD user=GetGuiResources(GetCurrentProcess(),GR_USEROBJECTS);
+            if (!i) { baseGdi=gdi; baseUser=user; }
+            if(i%25==0 || gdi>baseGdi+2 || user>baseUser+2)
+                fprintf(stderr,"round %d gdi %lu user %lu\n",i,gdi,user);
+            // Accessibility providers can transiently hold UI objects after
+            // DestroyWindow. Fail sustained growth or a raised final sample.
+            if (gdi>baseGdi+2 || user>baseUser+2) {
+                if (++elevated>=3 || i+1==rounds) return 79;
+            } else elevated=0;
+        }
+        return 0;
+    }
+    if (!wcsncmp(args,L"--check-window ",15)) {
+        Target app;
+        HWND h = reinterpret_cast<HWND>(static_cast<ULONG_PTR>(wcstoul(args+15,nullptr,10)));
+        return !IsWindow(h) ? 51 : app.capture(h,true) ? 0 : 52;
+    }
+    loadedBench=!lstrcmpW(args,L"--benchmark-parked");
+    benchmark=loadedBench || !lstrcmpW(args,L"--benchmark");
+    wchar_t source[MAX_PATH]{},destination[MAX_PATH]{},programs[MAX_PATH]{};
+    if (!GetModuleFileNameW(nullptr,source,MAX_PATH) ||
+        FAILED(SHGetFolderPathW(nullptr,CSIDL_PROGRAMS,nullptr,SHGFP_TYPE_CURRENT,programs)) ||
+        swprintf_s(destination,L"%s\\Preme Native.exe",programs)<0) return 80;
+    if (!lstrcmpW(args,L"--install")) return install(source,destination,true);
+    if (!benchmark && !*args && lstrcmpiW(source,destination)) {
+        int action=prompt(L"Add Preme Native to your Start menu, or run it directly without installing. No background service is required.",true);
+        if (action==1) return install(source,destination,false);
+        if (action!=2) return 0;
+    }
+    legacy=!benchmark && legacyRunning();
+    HANDLE mutex = CreateMutexW(nullptr,FALSE,benchmark?nullptr:L"Local\\PremeNativeInstance");
+    if (!mutex || (!benchmark && GetLastError()==ERROR_ALREADY_EXISTS)) {
+        HWND existing=FindWindowW(wc.lpszClassName,title);
+        if (existing && !benchmark) PostMessageW(existing,WM_APP+6,0,0);
+        return 2;
+    }
+    host=CreateWindowExW(WS_EX_TOOLWINDOW,wc.lpszClassName,title,WS_POPUP,
+        0,0,0,0,nullptr,nullptr,inst,nullptr);
+    if (!host) return 3;
+    CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+    preferences();
+    DWORD speed=0,bytes=sizeof speed;
+    RegGetValueW(HKEY_CURRENT_USER,settingsKey,L"SlideMs",RRF_RT_REG_DWORD,nullptr,&speed,&bytes);
+    if (speed==240 || speed==480) slideMs=speed;
+    if (benchmark) enabled[EscapeClose]=false;
+    taskbarCreated=RegisterWindowMessageW(L"TaskbarCreated");
+    if (!benchmark) buttons=SetWindowsHookExW(WH_MOUSE_LL,mouseButton,inst,0);
+    inputSettings();
+    tray.hIcon=makeIcon();
+    if (!benchmark) {addTray();guard::startup();}
+    if (legacy) SetTimer(host,5,10000,nullptr);
+    bool missing = false;
+    for (int i=0;!benchmark && i<=4;++i) {
+        shortcuts[i]=RegisterHotKey(host,i,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,'0'+i);
+        missing |= !shortcuts[i];
+    }
+    if (!benchmark && !legacy) EnumWindows(recover,0);
+    if (!benchmark && !legacy) loadRules();
+    events=SetWinEventHook(EVENT_SYSTEM_MOVESIZESTART,EVENT_SYSTEM_MOVESIZEEND,nullptr,moved,
+        0,0,WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
+    lastApp=GetForegroundWindow();
+    auto focus=SetWinEventHook(EVENT_SYSTEM_FOREGROUND,EVENT_SYSTEM_FOREGROUND,nullptr,activated,
+        0,0,WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
+    if (!events || !focus || missing || (!buttons && !benchmark)) {
+        startupError=62;
+        if (!benchmark) notify(L"Some gestures or shortcuts are unavailable. Use the tray menu.");
+    }
+    if (loadedBench) {
+        for (int i=0;i<4;++i) {
+            HWND h=CreateWindowExW(WS_EX_LAYERED|WS_EX_NOACTIVATE,wc.lpszClassName,L"Parking test",WS_OVERLAPPEDWINDOW,
+                50+i*25,50,240,120,nullptr,nullptr,inst,nullptr);
+            if (!invisibleTestWindow(h)) return 89;
+            Target app;
+            if (!app.capture(h)) return 90+i;
+            park(i,app,MonitorFromWindow(h,MONITOR_DEFAULTTONEAREST),false);
+            if (!waitFor(h,false)) return 94+i;
+        }
+    }
+    if (benchmark) SetTimer(host,9,4000,nullptr);
+    else if (!*args) settings();
+    MSG m;
+    while(GetMessageW(&m,nullptr,0,0)>0) {
+        if (desk::window && IsDialogMessageW(desk::window,&m)) continue;
+        if (panel && IsDialogMessageW(panel,&m)) continue;
+        TranslateMessage(&m);
+        DispatchMessageW(&m);
+    }
+    if (focus) UnhookWinEvent(focus);
+    DestroyIcon(tray.hIcon);
+    CloseHandle(mutex);
+    CoUninitialize();
+    return benchmark ? startupError : 0;
+}

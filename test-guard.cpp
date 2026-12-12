@@ -1,0 +1,142 @@
+// Build with the normal flags plus -lgdiplus. Run in an unlocked Windows session.
+#define wWinMain premeEntry
+#include "corners.cpp"
+#undef wWinMain
+#include <gdiplus.h>
+
+bool capture(HWND h,const wchar_t* filename) {
+    RECT r{};
+    GetClientRect(h,&r);
+    HDC dc=GetDC(h),copy=CreateCompatibleDC(dc);
+    auto bitmap=CreateCompatibleBitmap(dc,r.right,r.bottom);
+    auto previous=SelectObject(copy,bitmap);
+    BOOL ok=PrintWindow(h,copy,PW_CLIENTONLY|2);
+    SelectObject(copy,previous);
+    CLSID png{0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0,0,0xf8,0x1e,0xf3,0x2e}};
+    {
+        Gdiplus::Bitmap frame(bitmap,nullptr);
+        ok=ok && frame.Save(filename,&png,nullptr)==Gdiplus::Ok;
+    }
+    DeleteObject(bitmap);
+    DeleteDC(copy);
+    ReleaseDC(h,dc);
+    return ok;
+}
+int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
+    testing=true;
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+    Gdiplus::GdiplusStartupInput setup;
+    ULONG_PTR token;
+    if(Gdiplus::GdiplusStartup(&token,&setup,nullptr)) return 2;
+    WNDCLASSW wc{};
+    wc.hInstance=inst;
+    wc.lpfnWndProc=desk::proc;
+    wc.lpszClassName=L"PremeDesk";
+    if(!RegisterClassW(&wc))return 3;
+    wc.lpfnWndProc=guard::proc;
+    wc.lpszClassName=L"PremeScreenGuard";
+    if(!RegisterClassW(&wc))return 4;
+    wc.lpfnWndProc=feedbackProc;
+    wc.lpszClassName=L"PremePinStatus";
+    if(!RegisterClassW(&wc))return 5;
+    host=CreateWindowExW(0,L"STATIC",L"",0,0,0,0,0,HWND_MESSAGE,nullptr,inst,nullptr);
+    preferences();
+    guard::enabled=true;
+    guard::hotkey=true;
+    guard::delay=95;
+    guard::wakeLabel=true;
+    CreateDirectoryW(L"screens",nullptr);
+    auto pump=[](int ms){
+        auto end=GetTickCount64()+ms;
+        do {
+            MSG msg{};
+            while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
+            Sleep(10);
+        }while(GetTickCount64()<end);
+    };
+    desk::show();
+    const wchar_t* images[]={L"screens/windows.png",L"screens/screenguard.png",L"screens/general.png"};
+    for(int i=0;i<3;++i) {
+        SendDlgItemMessageW(desk::window,10+i,BM_CLICK,0,0);
+        pump(180);
+        if(desk::page!=i || !capture(desk::window,images[i])) return 10+i;
+    }
+    desk::command(-89);
+    desk::command(7);
+    if(desk::page!=3)return 24;
+    desk::command(0);
+    desk::command(1);
+    if(!guard::motion || !guard::night)return 25;
+    pump(150);
+    if(!capture(desk::window,L"screens/night.png"))return 26;
+    for(unsigned a=0;a<24;++a)for(unsigned b=0;b<24;++b)for(unsigned h=0;h<24;++h)
+        if(guard::inRange(h,a,b)!=(a==b || (h+24-a)%24<(b+24-a)%24)) return 27;
+    for(int i=0;i<24;++i){desk::command(2);desk::command(3);}
+    if(guard::fromHour!=22 || guard::toHour!=7)return 28;
+    DestroyWindow(desk::window);
+    statusTip(L"Always on top");
+    pump(200);
+    if(!capture(feedback,L"screens/pin.png")) return 13;
+    pump(1050);
+    if(feedback)return 14;
+    guard::saveDelay(-5);
+    if(guard::delay!=5)return 15;
+    guard::saveDelay(8500);
+    if(guard::delay!=7200)return 16;
+    guard::saveDelay(95);
+    guard::begin(true);
+    if(!guard::active || !guard::curtain)return 20;
+    for(int i=0;i<320 && !guard::fullSince;++i){guard::tickGuard();pump(10);}
+    if(guard::alpha<0.99)return 21;
+    pump(150);
+    if(!capture(guard::curtain,L"screens/blackout.png"))return 22;
+    SendMessageW(guard::curtain,WM_LBUTTONDOWN,0,0);
+    for(int i=0;i<200 && guard::active;++i){guard::tickGuard();pump(10);}
+    if(guard::active || guard::curtain)return 23;
+    guard::toHour=guard::fromHour;
+    reducedMotion=true;
+    guard::begin();
+    guard::tickGuard();
+    if(!guard::quiet() || guard::alpha<0.99)return 29;
+    HWND other=CreateWindowExW(WS_EX_TOPMOST|WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW|WS_EX_LAYERED,L"STATIC",L"",WS_POPUP,
+        0,0,GetSystemMetrics(SM_CXSCREEN),GetSystemMetrics(SM_CYSCREEN),nullptr,nullptr,inst,nullptr);
+    if(!other)return 30;
+    SetLayeredWindowAttributes(other,0,1,LWA_ALPHA);
+    SetWindowPos(other,HWND_TOPMOST,0,0,0,0,SWP_SHOWWINDOW|SWP_NOACTIVATE|SWP_NOSIZE|SWP_NOMOVE);
+    auto ahead=[&](){
+        for(HWND w=GetTopWindow(nullptr);w;w=GetWindow(w,GW_HWNDNEXT)){
+            if(w==other)return true;
+            if(w==guard::curtain)return false;
+        }
+        return false;
+    };
+    if(!ahead())return 31;
+    guard::idle();
+    if(ahead())return 32;
+    DestroyWindow(other);
+    POINT p=guard::origin;
+    p.x+=2;
+    guard::movement(p,0);
+    p.x+=9;
+    guard::movement(p,LLMHF_INJECTED);
+    if(guard::waking)return 33;
+    guard::motion=false;
+    guard::movement(p,0);
+    if(guard::waking)return 34;
+    guard::motion=true;
+    guard::movement(p,0);
+    guard::tickGuard();
+    if(guard::active)return 35;
+    for(int i=0;i<100;++i){
+        guard::begin();
+        if(!guard::active)return 36;
+        SendMessageW(guard::curtain,WM_POINTERDOWN,0,0);
+        guard::tickGuard();
+        if(guard::active || guard::curtain)return 37;
+    }
+    DestroyWindow(host);
+    Gdiplus::GdiplusShutdown(token);
+    CoUninitialize();
+    return 0;
+}

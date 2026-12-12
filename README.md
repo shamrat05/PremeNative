@@ -1,0 +1,136 @@
+<div align="center">
+
+# Preme Native for Windows
+
+**Park a window in any corner. Keep a reference on top. Let ScreenGuard fade an idle display to black.**
+
+[Download PremeNative.exe](https://github.com/shamrat05/PremeNative/releases/latest/download/PremeNative.exe)  ·  [Release notes and checksum](https://github.com/shamrat05/PremeNative/releases/latest)  ·  [CallCraft Studio](https://callcraftstudio.com/preme-native/)
+
+Windows 11 x64  ·  Native C++  ·  One executable  ·  Portable or installed
+
+</div>
+
+<table>
+<tr><td width="50%"><img src="screens/windows.png" alt="Window parking and title bar gesture settings"></td><td width="50%"><img src="screens/screenguard.png" alt="ScreenGuard delay, fade preview and wake settings"></td></tr>
+<tr><td><strong>Windows</strong><br>Choose which gestures you want to use.</td><td><strong>ScreenGuard</strong><br>Try the fade before you set the delay.</td></tr>
+</table>
+
+## Keep a chat close while you work
+
+Say you’re writing in a browser and checking a reply in ChatGPT Desktop. You want the chat within reach, but you need the space it takes up.
+
+1. Hold the left mouse button on **Minimize**. Drag toward the bottom right and release. A small corner of the chat stays visible above the taskbar.
+2. Move away, then hover over that corner. The chat slides into view. Move outside the window and it slides back.
+3. Press **Ctrl + Alt + 4** to return the chat to its original position. **Ctrl + Alt + 0** brings everything back.
+
+Each corner holds one window. Dropping a second window there returns the first one. You can also drag the title bar all the way to a corner. Hold Shift to skip parking.
+
+| Top left | Top right | Bottom left | Bottom right |
+| :---: | :---: | :---: | :---: |
+| Ctrl + Alt + 1 | Ctrl + Alt + 2 | Ctrl + Alt + 3 | Ctrl + Alt + 4 |
+
+## Keep a window on top
+
+<img src="screens/pin.png" align="right" width="172" alt="Always on top confirmation with a mint pin">
+
+Hold still on an empty part of the title bar for about half a second. A small label confirms when Windows has applied the change. Hold again to unpin. A drag cancels the hold.
+
+| When you want to… | Try this |
+| --- | --- |
+| Place two windows side by side | Drag Maximize left or right. A diagonal drag selects a quarter. |
+| Close a window | Middle-click its title bar. Double Escape is optional. |
+| Minimize or maximize | Enable title bar scrolling, then scroll down or up. |
+| Change volume | Scroll over the taskbar. |
+| Find window actions | Right-click Close or the Preme Native tray icon. |
+
+## Give an OLED display a break
+
+Open **ScreenGuard** and choose **Preview blackout**. The preview returns automatically. Once enabled, ScreenGuard waits for your chosen idle delay, fades the desktop to black and briefly shows the time and battery level when available. The text shifts slightly before it disappears.
+
+[![ScreenGuard blackout with a clock, remaining battery and a tip for adjusting the delay](screens/blackout.png)](screens/blackout.png)
+
+- **Ctrl + Space** switches ScreenGuard on or off. When you switch it on, use the left or right arrow within three seconds to change the delay by 15 seconds.
+- Click, tap or press a hardware key to return. Turn on **Wake on touchpad or mouse movement** to wake with a short glide. A resting finger may send no movement. **Ctrl + Alt + 0** also clears the overlay and returns parked windows.
+- **Use Win + L for privacy.** ScreenGuard leaves your session unlocked. A wake key can reach the active application. Windows still controls sleep.
+
+### Keep the room dark at night
+
+<img src="screens/night.png" width="320" align="right" alt="Touchpad wake enabled with quiet hours from 22:00 to 07:00">
+
+Open **ScreenGuard → Wake and quiet hours**. Turn on **Quiet hours** and click the start and end times to change them. Equal times cover the whole day. ScreenGuard must be enabled for automatic blackout.
+
+During these hours the screen fades straight to black without the clock. Once a second, ScreenGuard checks for a full-screen window above it and tries to cover it. A brief flash is possible. Windows lock screens and separate desktops stay under Windows control.
+
+On supported ASUS laptops, use **Open MyASUS → Device Settings → ASUS OLED Care** to change **Pixel Refresh** itself. ScreenGuard leaves the ASUS settings alone. [ASUS OLED Care guide](https://www.asus.com/uk/support/faq/1045651/)
+
+<br clear="right">
+
+## Get started
+
+<img src="screens/general.png" width="330" align="right" alt="General settings for sign-in startup, slide speed and app rules">
+
+1. Exit older Preme and standalone ScreenGuard instances. Disable their old startup entries.
+2. Download the EXE from [Releases](https://github.com/shamrat05/PremeNative/releases). The build is unsigned. Compare its SHA-256 with the release notes before opening it.
+3. Choose **Run portable** or **Install**. After installing, open **Preme Native** from Start.
+4. Click the tray icon, then **General**. Choose **Start at sign-in** and click **Slide speed** to cycle through Quick, Smooth and Gentle. Windows’ reduced motion preference takes priority.
+
+To update, select **Restore all and exit** and replace the old executable in your portable folder or in the Programs folder opened by `shell:programs`. To remove the app, turn off sign-in startup before exiting and deleting the EXE.
+
+<br clear="right">
+
+## Make your own shortcuts
+
+Open **General → Edit shortcuts and app rules**. Save the file, then choose **Reload saved rules**. Only enable shortcuts you want to reserve across Windows.
+
+```ini
+[Keys]
+Ctrl+Shift+F8=pin
+Ctrl+Alt+J=open %USERPROFILE%\Documents
+F9=Ctrl+Shift+Tab
+
+[Corners]
+1=switch
+2=peek
+3.notepad.exe=Ctrl+S
+
+[Exclude]
+notepad.exe=middle,escape
+```
+
+Here the top left opens the task switcher. The top right temporarily minimizes the active window until you leave. An occupied corner always shows its parked window first.
+
+<details>
+<summary>More actions and local settings</summary>
+
+Use `park 1` through `park 4`, `tile 1` through `tile 8`, `restore`, `pin`, `hide`, `language`, `pause`, `switch`, a key combination or `open` followed by a file or folder path. Tile positions 5 through 8 are left, right, top and bottom. The `[Modifiers]` section accepts mappings such as `RCtrl=RShift`. Exclusions accept `park`, `pin`, `middle`, `tile`, `down`, `up`, `options`, `escape` and `all` for those gestures.
+
+Settings live in `HKCU\Software\PremeNative` and the optional `%APPDATA%\PremeNative.ini`. Some legacy gesture preferences and window class rules are read if present. Global shortcuts remain reserved while paused. The app does not upload typed text or desktop images.
+
+</details>
+
+## Compatibility and recovery
+
+If a custom title bar misses a drag, try the keyboard shortcut. Elevated windows, mixed display scaling and apps that limit window movement can behave differently. A tucked window can extend onto an adjoining display. A frozen app may need to respond before it can move back. Relaunch Preme Native after an unexpected exit to recover surviving windows with saved positions.
+
+This independent implementation does not bundle legacy Preme, AutoHotkey or a separate ScreenGuard process. The old updater, disabled-window mode and original transparency effects are not included.
+
+<details>
+<summary>Build and test from source</summary>
+
+Use PowerShell and MSYS2 UCRT64 GCC with binutils. The build creates the icon and version resources locally.
+
+```powershell
+pwsh -File ./build.ps1
+$run = Start-Process ./PremeNative.exe -ArgumentList --stress -Wait -PassThru
+$run.ExitCode
+```
+
+Exit code 0 indicates success. Use `--test` for one round or `--soak` for 250. The tests create temporary windows and exercise pinning, slot replacement, positioning and saved origin recovery. They check sustained GDI and USER growth and skip animations. Use `--benchmark` and `--benchmark-parked` for short samples without live gesture hooks.
+
+Compile the separate test sources with the compiler and library flags from build.ps1. Add `-lgdiplus` for test-guard.cpp. Run it in an unlocked session to exercise the interface, save screenshots and briefly fade the display. Name the rules test `preme-rules.exe`. Run the controls test visibly with both wheel actions and middle close enabled.
+
+The optional ChatGPT test takes a restored ChatGPT window’s decimal HWND and `--throws` or `--hold`. Empty all four slots first. These tests move the pointer and send real input. Leave the mouse alone until they finish.
+
+</details>
+
+Built by [CallCraft Studio](https://callcraftstudio.com/). Explore [Anything for Android](https://callcraftstudio.com/anything/) or [discuss a custom software project](https://callcraftstudio.com/contact/).

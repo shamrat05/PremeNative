@@ -1,0 +1,271 @@
+#pragma once
+// The guard never captures the desktop, changes a power plan or blocks the input thread.
+namespace guard {
+bool enabled,hotkey,guide,wakeLabel=true,active,waking,preview;
+HWND curtain;
+bool motion,night;
+DWORD fromHour=22,toHour=7;
+POINT origin{};
+bool inRange(unsigned hour,unsigned start,unsigned end) {
+    return start<end ? hour>=start && hour<end : hour>=start || hour<end;
+}
+bool quiet() {
+    if (!night || preview) return false;
+    SYSTEMTIME local{};
+    GetLocalTime(&local);
+    return inRange(local.wHour,fromHour,toHour);
+}
+void cover() {
+    if (!curtain || waking || !quiet()) return;
+    RECT bounds{};
+    if (!GetWindowRect(curtain,&bounds)) return;
+    HWND above=curtain;
+    for(int i=0;i<64 && (above=GetWindow(above,GW_HWNDPREV));++i) {
+        RECT r{},overlap{};
+        if (!IsWindowVisible(above) || IsIconic(above) || !GetWindowRect(above,&r) ||
+            !IntersectRect(&overlap,&bounds,&r)) continue;
+        MONITORINFO mi{};
+        mi.cbSize=sizeof mi;
+        if (!GetMonitorInfoW(MonitorFromWindow(above,MONITOR_DEFAULTTONEAREST),&mi) ||
+            r.left>mi.rcMonitor.left || r.top>mi.rcMonitor.top || r.right<mi.rcMonitor.right || r.bottom<mi.rcMonitor.bottom) continue;
+        DWORD cloaked=0;
+        if (SUCCEEDED(DwmGetWindowAttribute(above,DWMWA_CLOAKED,&cloaked,sizeof cloaked)) && cloaked) continue;
+        SetWindowPos(curtain,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER);
+        break;
+    }
+}
+DWORD delay=120,tips=0;
+
+ULONGLONG began,quietUntil,fullSince,keysUntil;
+double alpha,startAlpha;
+RECT tipButton{};
+void refresh();
+DWORD get(const wchar_t* key,DWORD fallback) {
+    DWORD value=0,n=sizeof value;
+    return RegGetValueW(HKEY_CURRENT_USER,settingsKey,key,RRF_RT_REG_DWORD,nullptr,&value,&n)==ERROR_SUCCESS?value:fallback;
+}
+void put(const wchar_t* key,DWORD value) {
+    if (!testing && RegSetKeyValueW(HKEY_CURRENT_USER,settingsKey,key,REG_DWORD,&value,sizeof value)!=ERROR_SUCCESS)
+        notify(L"Windows could not save that preference.");
+}
+void delayText(wchar_t (&s)[48]) {
+    if (delay<60) swprintf_s(s,L"%lu sec",delay);
+    else if (delay%60) swprintf_s(s,L"%lu min %lu sec",delay/60,delay%60);
+    else swprintf_s(s,L"%lu min",delay/60);
+}
+void saveDelay(int seconds) {
+    delay=DWORD(seconds<5?5:seconds>7200?7200:seconds);
+    put(L"IdleSeconds",delay);
+    quietUntil=GetTickCount64()+delay*1000ULL;
+    refresh();
+    if (curtain) InvalidateRect(curtain,nullptr,FALSE);
+}
+void arrows(bool on) {
+    UnregisterHotKey(host,60);
+    UnregisterHotKey(host,61);
+    keysUntil=0;
+    if (on) {
+        RegisterHotKey(host,60,MOD_NOREPEAT,VK_LEFT);
+        RegisterHotKey(host,61,MOD_NOREPEAT,VK_RIGHT);
+        keysUntil=GetTickCount64()+3000;
+        SetTimer(host,24,3000,nullptr);
+    } else KillTimer(host,24);
+}
+void input(bool on) {
+    RAWINPUTDEVICE devices[]={{1,2,RIDEV_INPUTSINK,host},{1,6,RIDEV_INPUTSINK,host}};
+    if (!on) { inputSettings();return; }
+    if (!RegisterRawInputDevices(devices,2,sizeof(RAWINPUTDEVICE))) notify(L"Click to wake the screen.");
+}
+void clear() {
+    KillTimer(host,21);
+    if (curtain) DestroyWindow(curtain);
+    curtain=nullptr;
+    if (active) input(false);
+    active=waking=preview=false;
+    alpha=0;
+    fullSince=0;
+    quietUntil=GetTickCount64()+delay*1000ULL;
+    arrows(false);
+}
+void wake() {
+    if (!active || waking) return;
+    waking=true;
+    began=GetTickCount64();
+    startAlpha=alpha;
+    if (!SetTimer(host,21,16,nullptr)) clear();
+}
+void movement(POINT pt,DWORD flags) {
+    if (motion && active && !waking && !(flags&LLMHF_INJECTED) &&
+        (abs(pt.x-origin.x)>=5 || abs(pt.y-origin.y)>=5)) wake();
+}
+void toggleShield() {
+    enabled=!enabled;
+    put(L"GuardEnabled",enabled);
+    if(enabled) SetTimer(host,20,1000,nullptr); else KillTimer(host,20);
+    if (!enabled) wake();
+    quietUntil=GetTickCount64()+delay*1000ULL;
+    arrows(enabled);
+    wchar_t label[64],value[48];
+    delayText(value);
+    swprintf_s(label,L"ScreenGuard · %s",enabled?value:L"Off");
+    statusTip(label);
+    refresh();
+}
+void render(HDC dc,RECT area,bool tip,ULONGLONG seconds) {
+    SYSTEMTIME time{};
+    GetLocalTime(&time);
+    SYSTEM_POWER_STATUS power{};
+    wchar_t clock[32]{},line[128]{},value[48]{};
+    GetTimeFormatW(LOCALE_USER_DEFAULT,TIME_NOSECONDS,&time,nullptr,clock,32);
+    delayText(value);
+    if (GetSystemPowerStatus(&power) && power.BatteryLifePercent<=100)
+        swprintf_s(line,L"%u%% battery    ·    %s idle",power.BatteryLifePercent,value);
+    else swprintf_s(line,L"ScreenGuard    ·    %s idle",value);
+    int x=(area.right+area.left)/2+int(seconds%9)*2-8;
+    int y=(area.bottom+area.top)/2+int(seconds%5)*2-4;
+    int save=SaveDC(dc);
+    SetBkMode(dc,TRANSPARENT);
+    auto draw=[&](int dy,int size,COLORREF color,const wchar_t* text) {
+        HFONT font=CreateFontW(-size,0,0,0,size>30?FW_LIGHT:FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,
+            ANTIALIASED_QUALITY,0,L"Segoe UI");
+        auto old=SelectObject(dc,font);
+        RECT r{x-400,y+dy,x+400,y+dy+size+16};
+        SetTextColor(dc,color);
+        DrawTextW(dc,text,-1,&r,DT_CENTER|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX);
+        SelectObject(dc,old);
+        DeleteObject(font);
+    };
+    draw(-95,64,RGB(129,145,151),clock);
+    draw(-8,19,RGB(117,152,146),line);
+    if (tip) {
+        draw(55,17,RGB(126,134,144),motion?L"Move, tap or press a key to return.   ←  →  Adjust delay":L"Tap, click or press a key to return.   ←  →  Adjust delay");
+        draw(103,16,RGB(104,176,155),L"Don’t show tips again");
+        tipButton={x-105,y+102,x+105,y+139};
+    } else tipButton={};
+    RestoreDC(dc,save);
+}
+LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
+    if (msg==WM_ERASEBKGND) return 1;
+    if (msg==WM_SETCURSOR) {SetCursor(nullptr);return TRUE;}
+    if (msg==WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    if (msg==WM_LBUTTONDOWN || msg==WM_RBUTTONDOWN || msg==WM_MBUTTONDOWN || msg==WM_POINTERDOWN) {
+        POINT p{};
+        GetCursorPos(&p);
+        ScreenToClient(h,&p);
+        if (PtInRect(&tipButton,p)) {tips=10;put(L"GuardTips",tips);}
+        wake();return 0;
+    }
+    if (msg==WM_TIMER && w==33) {
+        if (preview && GetTickCount64()-began>6500) clear();
+        return 0;
+    }
+    if (msg==WM_CLOSE) {clear();return 0;}
+    if (msg==WM_PAINT) {
+        PAINTSTRUCT ps{};
+        HDC dc=BeginPaint(h,&ps);
+        FillRect(dc,&ps.rcPaint,static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+        auto age=GetTickCount64()-fullSince;
+        if (fullSince && age<6500 && !waking && !quiet()) {
+            POINT pt{};
+            MONITORINFO mi{};
+            mi.cbSize=sizeof mi;
+            GetCursorPos(&pt);
+            if (GetMonitorInfoW(MonitorFromPoint(pt,MONITOR_DEFAULTTONEAREST),&mi)) {
+                RECT r=mi.rcMonitor;
+                OffsetRect(&r,-GetSystemMetrics(SM_XVIRTUALSCREEN),-GetSystemMetrics(SM_YVIRTUALSCREEN));
+                render(dc,r,tips<10,age/1000);
+            }
+        } else tipButton={};
+        EndPaint(h,&ps);
+        return 0;
+    }
+    return DefWindowProcW(h,msg,w,l);
+}
+void begin(bool test=false) {
+    if (active || !host) return;
+    curtain=CreateWindowExW(WS_EX_LAYERED|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TOPMOST,
+        L"PremeScreenGuard",L"ScreenGuard",WS_POPUP,GetSystemMetrics(SM_XVIRTUALSCREEN),
+        GetSystemMetrics(SM_YVIRTUALSCREEN),GetSystemMetrics(SM_CXVIRTUALSCREEN),
+        GetSystemMetrics(SM_CYVIRTUALSCREEN),nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    if (!curtain) return;
+    if (!GetCursorPos(&origin)) origin={};
+    active=true;preview=test;waking=false;
+    alpha=0;fullSince=0;tipButton={};
+    arrows(false);
+    input(true);
+    SetLayeredWindowAttributes(curtain,0,0,LWA_ALPHA);
+    ShowWindow(curtain,SW_SHOWNOACTIVATE);
+    UpdateWindow(curtain);
+    began=GetTickCount64();
+    if (!SetTimer(host,21,16,nullptr)) clear();
+    else if(test) SetTimer(curtain,33,1000,nullptr);
+}
+void tickGuard() {
+    if (!active || !curtain) return;
+    auto now=GetTickCount64();
+    if (fullSince && !waking) {
+        auto age=now-fullSince;
+        if (preview && age>=1800) {wake();return;}
+        if (age>=6500) {
+            if (tips<10) put(L"GuardTips",++tips);
+            KillTimer(host,21);
+            arrows(false);
+        }
+        InvalidateRect(curtain,nullptr,FALSE);
+        return;
+    }
+    double t=(now-began)/(waking?850.0:1800.0);
+    if (t>1 || reducedMotion) t=1;
+    double k=t*t*(3-2*t);
+    alpha=waking?startAlpha*(1-k):k;
+    if (!SetLayeredWindowAttributes(curtain,0,BYTE(alpha*255),LWA_ALPHA)) {clear();return;}
+    if (t<1) return;
+    if (waking) {
+        bool show=wakeLabel && !preview && enabled;
+        clear();
+        if (show) statusTip(L"ScreenGuard awake");
+    } else {
+        fullSince=now;
+        if (quiet()) {KillTimer(host,21);InvalidateRect(curtain,nullptr,FALSE);return;}
+        if (tips<10) arrows(true);
+        InvalidateRect(curtain,nullptr,FALSE);
+        SetTimer(host,21,preview?200:500,nullptr);
+    }
+}
+void idle() {
+    if (active) {cover();return;}
+    if (!enabled || paused || inMenu || GetTickCount64()<quietUntil) return;
+    LASTINPUTINFO inputInfo{sizeof(LASTINPUTINFO),0};
+    if (GetLastInputInfo(&inputInfo) && DWORD(GetTickCount()-inputInfo.dwTime)>=delay*1000) begin();
+}
+void raw(LPARAM l) {
+    RAWINPUT d{};
+    UINT size=sizeof d;
+    if (GetRawInputData(reinterpret_cast<HRAWINPUT>(l),RID_INPUT,&d,&size,sizeof(RAWINPUTHEADER))==UINT(-1)) return;
+    if (d.header.dwType==RIM_TYPEKEYBOARD && !(d.data.keyboard.Flags&RI_KEY_BREAK)) {
+        auto k=d.data.keyboard.VKey;
+        if (keysUntil && (k==VK_LEFT || k==VK_RIGHT)) return;
+        if (d.header.hDevice || k==VK_ESCAPE) wake();
+    }
+    if (d.header.dwType==RIM_TYPEMOUSE && (d.data.mouse.usButtonFlags&
+        (RI_MOUSE_LEFT_BUTTON_DOWN|RI_MOUSE_RIGHT_BUTTON_DOWN|RI_MOUSE_MIDDLE_BUTTON_DOWN))) wake();
+}
+void startup() {
+    motion=get(L"GuardMotion",0)!=0;
+    night=get(L"GuardNight",0)!=0;
+    fromHour=get(L"NightStart",22);
+    toHour=get(L"NightEnd",7);
+    if(fromHour>=24) fromHour=22;
+    if(toHour>=24) toHour=7;
+    enabled=get(L"GuardEnabled",0)!=0;
+    guide=get(L"GuardGuide",0)!=0;
+    wakeLabel=get(L"GuardWake",1)!=0;
+    tips=get(L"GuardTips",0);
+    delay=get(L"IdleSeconds",120);
+    if (delay<5 || delay>7200) delay=120;
+    hotkey=RegisterHotKey(host,59,MOD_CONTROL|MOD_NOREPEAT,VK_SPACE);
+    quietUntil=GetTickCount64()+delay*1000ULL;
+    if(enabled) SetTimer(host,20,1000,nullptr);
+    if (guide && hotkey) statusTip(L"Ctrl+Space   ·   ScreenGuard");
+}
+}
