@@ -90,12 +90,17 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
     if(!wcsstr(hover,L"Off"))return 44;
     SendDlgItemMessageW(desk::window,100,BM_CLICK,0,0);
     desk::command(7);
-    if(desk::page!=3)return 24;
+    if(desk::page!=3 || guard::keepAwake)return 24;
+    desk::command(4);
     desk::command(0);
     desk::command(1);
     if(!guard::motion || !guard::night)return 25;
     pump(150);
     if(!capture(desk::window,L"screens/night.png"))return 26;
+    SendDlgItemMessageW(desk::window,104,BM_CLICK,0,0);
+    if(guard::keepAwake || guard::powerRequest)return 59;
+    SendDlgItemMessageW(desk::window,104,BM_CLICK,0,0);
+    if(!guard::keepAwake || guard::powerRequest)return 60;
     for(unsigned a=0;a<24;++a)for(unsigned b=0;b<24;++b)for(unsigned h=0;h<24;++h)
         if(guard::inRange(h,a,b)!=(a==b || (h+24-a)%24<(b+24-a)%24)) return 27;
     for(int i=0;i<24;++i){desk::command(2);desk::command(3);}
@@ -122,13 +127,19 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
         ci.cbSize=sizeof ci;
         return GetCursorInfo(&ci) && (!(ci.flags&CURSOR_SHOWING) || !ci.hCursor);
     };
+    LASTINPUTINFO inputBefore{sizeof inputBefore,0},inputAfter{sizeof inputAfter,0};
+    POINT pointerBefore{},pointerAfter{};
+    if(!GetLastInputInfo(&inputBefore) || !GetCursorPos(&pointerBefore))return 69;
     guard::begin(true);
-    if(!guard::active || !guard::curtain)return 20;
+    if(!guard::active || !guard::curtain || guard::powerRequest)return 20;
+    if(!guard::peekExcluded)return 61;
     for(int i=0;i<320 && !guard::fullSince;++i){guard::tickGuard();pump(10);}
     if(guard::alpha<0.99)return 21;
     pump(150);
     if(!capture(guard::curtain,L"screens/blackout.png"))return 22;
     if(!guard::ownsPointer() || !hidden())return 53;
+    if(!GetCursorPos(&pointerAfter) || pointerAfter.x!=pointerBefore.x || pointerAfter.y!=pointerBefore.y ||
+       !GetLastInputInfo(&inputAfter) || inputAfter.dwTime!=inputBefore.dwTime)return 70;
     SetCursor(LoadCursorW(nullptr,MAKEINTRESOURCEW(32512)));
     guard::cover();
     if(!hidden())return 54;
@@ -152,6 +163,15 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
     guard::begin();
     guard::tickGuard();
     if(!guard::quiet() || guard::alpha<0.99 || guard::enterRegistered)return 29;
+    HANDLE first=guard::powerRequest;
+    guard::syncPower();
+    if(!first || guard::powerRequest!=first)return 62;
+    guard::keepAwake=false;
+    guard::syncPower();
+    if(guard::powerRequest)return 63;
+    guard::keepAwake=true;
+    guard::syncPower();
+    if(!guard::powerRequest)return 64;
     HWND other=CreateWindowExW(WS_EX_TOPMOST|WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW|WS_EX_LAYERED,L"STATIC",L"",WS_POPUP,
         0,0,GetSystemMetrics(SM_CXSCREEN),GetSystemMetrics(SM_CYSCREEN),nullptr,nullptr,inst,nullptr);
     if(!other)return 30;
@@ -187,14 +207,27 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
     guard::motion=true;
     guard::movement(p,0);
     guard::tickGuard();
-    if(guard::active)return 35;
+    if(guard::active || guard::powerRequest)return 35;
+    guard::keepAwake=false;
+    guard::begin();
+    if(!guard::active || guard::powerRequest)return 65;
+    guard::clear();
+    guard::keepAwake=true;
+    DWORD before=0,after=0;
+    if(!GetProcessHandleCount(GetCurrentProcess(),&before))return 66;
     for(int i=0;i<100;++i){
         guard::begin();
-        if(!guard::active)return 36;
+        if(!guard::active || !guard::powerRequest)return 36;
         SendMessageW(guard::curtain,WM_POINTERDOWN,0,0);
         guard::tickGuard();
-        if(guard::active || guard::curtain || guard::appearances || guard::orderChanges)return 37;
+        if(guard::active || guard::curtain || guard::appearances || guard::orderChanges || guard::powerRequest)return 37;
     }
+    if(!GetProcessHandleCount(GetCurrentProcess(),&after) || after>before+4)return 67;
+    guard::begin();
+    guard::toggleShield(false);
+    if(guard::powerRequest)return 68;
+    guard::clear();
+    guard::toggleShield(false);
     guard::begin(true);
     guard::toggleShield(false);
     guard::tickGuard();

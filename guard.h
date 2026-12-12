@@ -3,7 +3,38 @@
 namespace guard {
 bool enabled,hotkey,guide,wakeLabel=true,active,waking,preview;
 HWND curtain;
-bool motion,night;
+bool motion,night,keepAwake,peekExcluded;
+HANDLE powerRequest;
+// Only block automatic idle sleep. Let the panel power down and honor
+// lid close, manual sleep and the system's battery policy.
+void syncPower() {
+    if(!active || preview || waking || !keepAwake) {
+        if(powerRequest) {
+            if(!PowerClearRequest(powerRequest,PowerRequestSystemRequired))
+                diagnostic("ScreenGuard release power",GetLastError());
+            CloseHandle(powerRequest);
+            powerRequest=nullptr;
+        }
+        return;
+    }
+    if(powerRequest)return;
+    wchar_t reason[]=L"Keep work running during a ScreenGuard blackout";
+    REASON_CONTEXT context{};
+    context.Version=POWER_REQUEST_CONTEXT_VERSION;
+    context.Flags=POWER_REQUEST_CONTEXT_SIMPLE_STRING;
+    context.Reason.SimpleReasonString=reason;
+    HANDLE request=PowerCreateRequest(&context);
+    if(request==INVALID_HANDLE_VALUE || !request) {
+        diagnostic("ScreenGuard create power",GetLastError());
+        return;
+    }
+    if(!PowerSetRequest(request,PowerRequestSystemRequired)) {
+        diagnostic("ScreenGuard request power",GetLastError());
+        CloseHandle(request);
+        return;
+    }
+    powerRequest=request;
+}
 DWORD fromHour=22,toHour=7;
 POINT origin{};
 bool inRange(unsigned hour,unsigned start,unsigned end) {
@@ -23,6 +54,59 @@ bool ownsPointer() {
 }
 void hidePointer() {
     if(ownsPointer())SetCursor(nullptr);
+}
+// Explorer can paint its taskbar thumbnails above the topmost band even
+// when the XAML popup reports an empty window rectangle. End the hover
+// through pointer hit testing, without activating a window or sending keys.
+bool shellHover(HWND hit) {
+    HWND root=GetAncestor(hit,GA_ROOT);
+    wchar_t cls[64]{};
+    if(!root || !GetClassNameW(root,cls,64))return false;
+    if(lstrcmpW(cls,L"Shell_TrayWnd") && lstrcmpW(cls,L"Shell_SecondaryTrayWnd") &&
+       lstrcmpW(cls,L"TaskListThumbnailWnd") && lstrcmpW(cls,L"XamlExplorerHostIslandWindow") &&
+       lstrcmpW(cls,L"Xaml_WindowedPopupClass"))return false;
+    DWORD owner=0,shell=0;
+    GetWindowThreadProcessId(root,&owner);
+    GetWindowThreadProcessId(GetShellWindow(),&shell);
+    return shell && owner==shell;
+}
+void endShellHover(bool wasHovering) {
+    POINT pt{};
+    LASTINPUTINFO last{sizeof last,0};
+    if(waking || !GetCursorPos(&pt) || pt.x!=origin.x || pt.y!=origin.y ||
+       !GetLastInputInfo(&last) || !last.dwTime)return;
+    HWND hit=WindowFromPoint(pt);
+    if(hit==curtain && !wasHovering)return;
+    if(hit!=curtain && !shellHover(hit))return;
+    for(int key:{VK_LBUTTON,VK_RBUTTON,VK_MBUTTON,VK_XBUTTON1,VK_XBUTTON2})
+        if(GetAsyncKeyState(key)&0x8000)return;
+    // A zero-delta move can leave a long-lived XAML thumbnail on screen.
+    // Cross onto our curtain and back in a single batch, with no dwell.
+    MONITORINFO mi{};
+    mi.cbSize=sizeof mi;
+    RECT clip{};
+    if(!GetMonitorInfoW(MonitorFromPoint(pt,MONITOR_DEFAULTTONULL),&mi) || !GetClipCursor(&clip))return;
+    POINT center{mi.rcMonitor.left+(mi.rcMonitor.right-mi.rcMonitor.left)/2,
+                 mi.rcMonitor.top+(mi.rcMonitor.bottom-mi.rcMonitor.top)/2};
+    int x=GetSystemMetrics(SM_XVIRTUALSCREEN),y=GetSystemMetrics(SM_YVIRTUALSCREEN);
+    int w=GetSystemMetrics(SM_CXVIRTUALSCREEN),h=GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    if(w<=0 || h<=0 || w>65536 || h>65536 || !PtInRect(&clip,center) || WindowFromPoint(center)!=curtain)return;
+    auto absolute=[&](POINT p) {
+        INPUT e{};
+        e.type=INPUT_MOUSE;
+        e.mi.time=last.dwTime; // preserve the existing idle timestamp
+        e.mi.dwFlags=MOUSEEVENTF_MOVE|MOUSEEVENTF_ABSOLUTE|MOUSEEVENTF_VIRTUALDESK|MOUSEEVENTF_MOVE_NOCOALESCE;
+        e.mi.dx=LONG(((p.x-x)*65536LL+32768)/w);
+        e.mi.dy=LONG(((p.y-y)*65536LL+32768)/h);
+        return e;
+    };
+    INPUT events[]={absolute(center),absolute(pt)};
+    POINT current{};
+    LASTINPUTINFO check{sizeof check,0};
+    if(!GetCursorPos(&current) || current.x!=pt.x || current.y!=pt.y ||
+       !GetLastInputInfo(&check) || check.dwTime!=last.dwTime)return;
+    if(SendInput(2,events,sizeof(INPUT))==1 && GetCursorPos(&current) &&
+       current.x==center.x && current.y==center.y)SetCursorPos(pt.x,pt.y);
 }
 HWINEVENTHOOK appearances,orderChanges;
 bool checkQueued;
@@ -126,12 +210,14 @@ void clear() {
     if (curtain) {
         KillTimer(curtain,33);
         KillTimer(curtain,34);
+        KillTimer(curtain,35);
         if(ownsPointer())SetCursor(LoadCursorW(nullptr,MAKEINTRESOURCEW(32512)));
         DestroyWindow(curtain);
     }
     curtain=nullptr;
     if (active) input(false);
     active=waking=preview=false;
+    syncPower();
     stopPrompt();
     queueTray();
     alpha=0;
@@ -153,6 +239,7 @@ void wake() {
     arrows(false);
     stopPrompt();
     waking=true;
+    syncPower();
     began=GetTickCount64();
     startAlpha=alpha;
     if (!SetTimer(host,21,16,nullptr)) clear();
@@ -220,6 +307,11 @@ void render(HDC dc,RECT area,bool tip,ULONGLONG seconds) {
 LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
     if (msg==checkCover) {checkQueued=false;cover();return 0;}
     if (msg==WM_TIMER && w==34) {KillTimer(h,34);cover();return 0;}
+    if (msg==WM_TIMER && w==35) {
+        KillTimer(h,35);
+        if(h==curtain)endShellHover(true);
+        return 0;
+    }
     if (msg==WM_ERASEBKGND) return 1;
     if (msg==WM_SETCURSOR) {SetCursor(nullptr);return TRUE;}
     if (msg==WM_MOUSEACTIVATE) return MA_NOACTIVATE;
@@ -263,7 +355,10 @@ void begin(bool test=false) {
         GetSystemMetrics(SM_YVIRTUALSCREEN),GetSystemMetrics(SM_CXVIRTUALSCREEN),
         GetSystemMetrics(SM_CYVIRTUALSCREEN),nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     if (!curtain) return;
-    if (!GetCursorPos(&origin)) origin={};
+    BOOL exclude=TRUE;
+    peekExcluded=SUCCEEDED(DwmSetWindowAttribute(curtain,DWMWA_EXCLUDED_FROM_PEEK,&exclude,sizeof exclude));
+    if(!GetCursorPos(&origin))origin={};
+    bool hover=shellHover(WindowFromPoint(origin));
     active=true;preview=test;waking=false;
     queueTray();
     alpha=0;fullSince=0;stopPrompt();
@@ -274,9 +369,12 @@ void begin(bool test=false) {
     if(!SetLayeredWindowAttributes(curtain,0,1,LWA_ALPHA)){clear();return;}
     ShowWindow(curtain,SW_SHOWNOACTIVATE);
     UpdateWindow(curtain);
+    // Let Windows apply the layered window's input region first.
+    if(hover && !SetTimer(curtain,35,60,nullptr))endShellHover(true);
     hidePointer();
     began=GetTickCount64();
     if (!SetTimer(host,21,16,nullptr)) {clear();return;}
+    syncPower();
     // Watch only while covered. Manual blackout also works with idle mode off.
     constexpr DWORD flags=WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS;
     appearances=SetWinEventHook(EVENT_OBJECT_SHOW,EVENT_OBJECT_SHOW,nullptr,changed,0,0,flags);
@@ -312,6 +410,7 @@ void tickGuard() {
     } else {
         fullSince=now;
         cover();
+        endShellHover(false); // a pending thumbnail may have opened during the fade
         if (quiet()) {KillTimer(host,21);InvalidateRect(curtain,nullptr,FALSE);return;}
         if (tips<10) arrows(true);
         InvalidateRect(curtain,nullptr,FALSE);
@@ -341,6 +440,7 @@ void raw(LPARAM l) {
         (RI_MOUSE_LEFT_BUTTON_DOWN|RI_MOUSE_RIGHT_BUTTON_DOWN|RI_MOUSE_MIDDLE_BUTTON_DOWN))) wake();
 }
 void startup() {
+    keepAwake=get(L"GuardKeepAwake",0)!=0;
     motion=get(L"GuardMotion",0)!=0;
     night=get(L"GuardNight",0)!=0;
     fromHour=get(L"NightStart",22);

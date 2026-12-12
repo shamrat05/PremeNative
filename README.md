@@ -84,15 +84,21 @@ Open **ScreenGuard** and choose **Preview blackout**. The preview returns automa
 
 ### Keep the room dark at night
 
-<img src="screens/night.png" width="320" align="right" alt="Touchpad wake enabled with quiet hours from 22:00 to 07:00">
+<img src="screens/night.png" width="320" align="right" alt="Movement wake, quiet hours and the switch to keep the PC awake on AC and battery">
 
 Open **ScreenGuard → Wake and quiet hours**. Turn on **Quiet hours** and click the start and end times to change them. Equal times cover the whole day. ScreenGuard must be enabled for automatic blackout.
 
-Quiet hours skip the clock. During any blackout, ScreenGuard hides the pointer and checks for the taskbar, tray popups and other windows appearing above it. A popup may briefly appear before Windows moves it behind ScreenGuard. Windows controls the lock screen and security prompts.
+Quiet hours skip the clock. ScreenGuard dismisses taskbar previews, including grouped windows, and hides the pointer during blackout. A popup may briefly appear before Windows moves it behind ScreenGuard. Windows controls the lock screen and security prompts.
 
 On supported ASUS laptops, use **Open MyASUS → Device Settings → ASUS OLED Care** to change **Pixel Refresh** itself. ScreenGuard leaves the ASUS settings alone. [ASUS OLED Care guide](https://www.asus.com/uk/support/faq/1045651/)
 
 <br clear="right">
+
+### Can I leave a download running while the screen is black?
+
+Open **ScreenGuard → Wake and quiet hours** and turn on **Keep PC awake on AC and battery**. It starts off to save battery. During a manual or idle blackout, Preme asks Windows to keep the computer running. The display can still power down. The request ends when you wake the screen or turn the switch off. The short preview leaves sleep settings alone.
+
+The switch uses more battery. Closing the lid or choosing Sleep still follows your Windows settings. [Modern Standby can limit this request on battery](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-powersetrequest). An app can also pause its own work when covered.
 
 ## Get started
 
@@ -170,7 +176,7 @@ $run.ExitCode
 
 Exit code 0 indicates success. Use `--test` for one round or `--soak` for 250. The tests create temporary windows and exercise pinning, slot replacement, positioning and saved origin recovery. They check sustained GDI and USER growth and skip animations. Use `--benchmark` and `--benchmark-parked` for short samples without live gesture hooks.
 
-Run `./test-install.ps1` to test updates and rollback in an isolated folder. Compile the separate test sources with the compiler and library flags from build.ps1. Build test-touchpad.cpp as a console program with `-DUNICODE` in place of `-municode -mwindows`. It checks simulated movement and can exercise a connected precision touchpad’s hybrid report format. Add `-lgdiplus` for test-guard.cpp. Run it in an unlocked session to exercise the interface, repeat the ScreenGuard switch 100 times, verify status dismissal with settings open, save screenshots and briefly fade the display. Name the rules test `preme-rules.exe`. Run the controls test visibly with both wheel actions and middle close enabled.
+Run `./test-install.ps1` to test updates and rollback in an isolated folder. Compile the separate test sources with the compiler and library flags from build.ps1. Build test-touchpad.cpp as a console program with `-DUNICODE` in place of `-municode -mwindows`. It checks simulated movement and can exercise a connected precision touchpad’s hybrid report format. Add `-lgdiplus` for test-guard.cpp. Run it in an unlocked session to exercise the interface, repeat the ScreenGuard switch 100 times, verify status dismissal with settings open, check power requests over 100 blackout and wake cycles, save screenshots and briefly fade the display. Name the rules test `preme-rules.exe`. Run the controls test visibly with both wheel actions and middle close enabled.
 
 For Windows Terminal, open a disposable window with the fixed title `PremeParkingFixture`, then pass its decimal HWND and `--terminal --throws` to the ChatGPT test executable. The optional ChatGPT test takes a restored ChatGPT window’s decimal HWND and `--throws` or `--hold`. Empty all four slots first. These tests move the pointer and send real input. Leave the mouse alone until they finish.
 

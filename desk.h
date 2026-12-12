@@ -18,7 +18,7 @@ const wchar_t* settingsRows[][8]={
     {},
     {L"ScreenGuard",L"Idle delay",L"Preview blackout",L"Black out now",L"Show tips during blackout",L"Confirm when I return",L"Show shortcut at sign-in",L"Wake and quiet hours"},
     {L"Start at sign-in",L"Slide speed",L"Edit shortcuts and app rules",L"Reload saved rules",L"Return all windows",L"Pause gestures",L"Two-finger scroll gestures"},
-    {L"Wake on touchpad or mouse movement",L"Quiet hours",L"Start",L"End",L"Open MyASUS",L"Back to ScreenGuard"}
+    {L"Wake on touchpad or mouse movement",L"Quiet hours",L"Start",L"End",L"Keep PC awake on AC and battery",L"Open MyASUS",L"Back to ScreenGuard"}
 };
 bool shortcut(bool write=false) {
     wchar_t folder[MAX_PATH]{},file[MAX_PATH]{},exe[MAX_PATH]{},dest[MAX_PATH]{};
@@ -77,7 +77,7 @@ void build() {
             window,reinterpret_cast<HMENU>(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);
     };
     for(int i=0;i<3;++i) if (!GetDlgItem(window,10+i)) button(10+i,sections[i],24+i*166,78,162,38);
-    for(int i=0;i<(page==0?10:page==1?8:page==2?7:6);++i) {
+    for(int i=0;i<(page==0?10:page==1?8:7);++i) {
         int y=page?196+(page==1?42:47)*i:174+36*i;
         bool delay=page==1 && i==1;
         button(100+i,page?settingsRows[page][i]:gestures[i],24,y,delay?394:494,page==1?38:page?43:34);
@@ -121,10 +121,11 @@ void draw(DRAWITEMSTRUCT& d) {
         } else if (page==3) {
             if (i==0) on=guard::motion;
             else if (i==1) on=guard::night;
+            else if (i==4) on=guard::keepAwake;
             else {
                 slider=false;
                 if(i==2 || i==3) swprintf_s(hint,L"%02lu:00",i==2?guard::fromHour:guard::toHour);
-                else lstrcpyW(hint,i==4?L"Pixel Refresh  ↗":L"‹");
+                else lstrcpyW(hint,i==5?L"Pixel Refresh  ↗":L"‹");
             }
         } else {
             if (!i) on=automatic;
@@ -138,7 +139,7 @@ void draw(DRAWITEMSTRUCT& d) {
         }
         static const wchar_t* icons[]={L"\ue740\ue718\ue8bb\ue7f4\ue74b\ue74a\ue767\ue712\ue7c9\ue765",
             L"\ue7f4\ue823\ue768\ue708\ue946\ue73e\ue753\ue708",
-            L"\ue7e8\ue916\ue70f\ue72c\ue73f\ue769\ue7c9",L"\ue7c9\ue708\ue823\ue823\ue8a7\ue72b"};
+            L"\ue7e8\ue916\ue70f\ue72c\ue73f\ue769\ue7c9",L"\ue7c9\ue708\ue823\ue823\ue945\ue8a7\ue72b"};
         wchar_t glyph[]={icons[page][i],0};
         text(dc,symbol,accent,{px(11),0,px(37),r.bottom},glyph,DT_CENTER);
         r.left+=px(46);r.right-=px(15);
@@ -186,7 +187,11 @@ void command(int i) {
         case 1:guard::put(L"GuardNight",guard::night=!guard::night);break;
         case 2:guard::put(L"NightStart",guard::fromHour=(guard::fromHour+1)%24);break;
         case 3:guard::put(L"NightEnd",guard::toHour=(guard::toHour+1)%24);break;
-        case 4:{
+        case 4:
+            guard::put(L"GuardKeepAwake",guard::keepAwake=!guard::keepAwake);
+            guard::syncPower();
+            break;
+        case 5:{
             PIDLIST_ABSOLUTE app=nullptr;
             bool opened=false;
             if(SUCCEEDED(SHParseDisplayName(L"shell:AppsFolder\\B9ECED6F.ASUSPCAssistant_qmba6cd70vzyy!App",nullptr,&app,0,nullptr))) {
@@ -201,7 +206,7 @@ void command(int i) {
             if(!opened) statusTip(L"MyASUS unavailable");
             break;
         }
-        case 5:page=1;build();return;
+        case 6:page=1;build();return;
     } else switch(i) {
         case 0:toggleStartup();break;
         case 6:
@@ -262,7 +267,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         if(page==1) text(dc,small,accent,{px(26),px(156),px(518),px(185)},guard::hotkey?L"Ctrl + Space   ·   Toggle ScreenGuard":L"Ctrl + Space is unavailable. Use the switch below.");
         if(page==3) text(dc,small,accent,{px(26),px(156),px(518),px(185)},L"Click a time to advance one hour. Equal times mean all day.");
         if(page==2) text(dc,small,accent,{px(26),px(156),px(518),px(185)},L"Two fingers follow the scroll actions you enable under Windows.");
-        text(dc,small,muted,{px(26),px(538),px(520),px(570)},page==0?L"Drag Minimize to a corner to park. Hover there to bring the window back.":page==3?L"To disable Pixel Refresh, open MyASUS and find ASUS OLED Care.":page==1?L"Your apps stay open. Use Win + L to lock Windows.":L"Ctrl + Alt + 1 / 2 / 3 / 4    Park or return       Ctrl + Alt + 0    Return all");
+        text(dc,small,muted,{px(26),px(538),px(520),px(570)},page==0?L"Drag Minimize to a corner to park. Hover there to bring the window back.":page==3?L"Keeping the PC awake during blackout uses more battery.":page==1?L"Your apps stay open. Use Win + L to lock Windows.":L"Ctrl + Alt + 1 / 2 / 3 / 4    Park or return       Ctrl + Alt + 0    Return all");
         RestoreDC(dc,saved);
         if(msg==WM_PAINT) EndPaint(h,&ps);
         return 0;
