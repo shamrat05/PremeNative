@@ -129,6 +129,7 @@ void hide() {
     if(badge && IsWindowVisible(badge))ShowWindow(badge,SW_HIDE);
     if(windowsChanged){UnhookWinEvent(windowsChanged);windowsChanged=nullptr;}
     KillTimer(host,40);
+    KillTimer(host,41);
     KillTimer(host,36);
     ++generation;rates={};
 }
@@ -261,7 +262,12 @@ void CALLBACK layoutChanged(HWINEVENTHOOK,DWORD,HWND h,LONG id,LONG child,DWORD,
     if(IsWindow(h) && ((GetWindowLongPtrW(h,GWL_STYLE)&WS_CHILD) ||
         (GetWindowLongPtrW(h,GWL_EXSTYLE)&(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE))))return;
     RECT r{};
-    if(visible(r))SetTimer(host,40,240,nullptr);
+    if(visible(r)) {
+        SetTimer(host,40,240,nullptr);
+        // The first UIA result can be an intermediate animation frame.
+        // Verify once after Explorer settles, coalescing bursts of opens.
+        SetTimer(host,41,680,nullptr);
+    }
 }
 void CALLBACK movedBar(HWINEVENTHOOK,DWORD,HWND h,LONG id,LONG child,DWORD,DWORD) {
     if(!meter || id!=OBJID_WINDOW || child || !bar)return;

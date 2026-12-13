@@ -58,7 +58,7 @@ Hover over the taskbar icon of a minimized window. Scroll up once to restore it 
 | Where the pointer is | Scroll up | Scroll down |
 | --- | --- | --- |
 | Single running app icon or blank title bar | Minimized → restored → maximized | Maximized → restored → minimized |
-| Grouped running apps | Restore and maximize in pairs | Reverse the sequence |
+| Grouped running apps | Restore and maximize in pairs. Once all are maximized, cycle through them without resizing | Reverse the sequence |
 | Empty taskbar space or notification area | Raise volume | Lower volume |
 
 ### What if three windows share one icon?

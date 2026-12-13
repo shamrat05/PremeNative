@@ -329,7 +329,20 @@ void groupStep(const Result& list,const Request& r) {
     for(unsigned i=0;allMinimized && i<list.count;++i)allMinimized=IsIconic(list.items[i].hwnd);
     if(allMinimized || !sequence.same(list))sequence.reset(list,up);
     unsigned limit=sequence.count*2;
-    if(up && sequence.cursor==limit)sequence.cursor=0;
+    // A fully maximized group only needs foreground cycling. Keep the
+    // reverse cursor at the maximize step of the window just raised.
+    bool allMaximized=up;
+    HWND foreground=GetForegroundWindow();
+    unsigned next=0;
+    for(unsigned i=0;allMaximized && i<sequence.count;++i) {
+        HWND h=sequence.members[i].hwnd;
+        allMaximized=IsZoomed(h) && !IsIconic(h);
+        if(h==foreground)next=(i+1)%sequence.count;
+    }
+    if(allMaximized) {
+        unsigned base=next/2*2;
+        sequence.cursor=2*base+(base+1<sequence.count?2:1)+next%2;
+    } else if(up && sequence.cursor==limit)sequence.cursor=0;
     if(!up && !sequence.cursor)sequence.cursor=limit;
     while(up?sequence.cursor<limit:sequence.cursor>0) {
         unsigned stage=up?sequence.cursor:sequence.cursor-1;
@@ -349,7 +362,11 @@ void groupStep(const Result& list,const Request& r) {
         if(large && !(style&WS_MAXIMIZEBOX))continue;
         if(!up && (IsIconic(h) || (large?!IsZoomed(h):!(style&WS_MINIMIZEBOX))))continue;
         int cmd=up?(large?SW_MAXIMIZE:SW_SHOWNORMAL):(large?SW_RESTORE:SW_MINIMIZE);
-        if(up && !large && !IsIconic(h))cmd=IsZoomed(h)?SW_RESTORE:SW_SHOW;
+        if(up && !IsIconic(h) && (!large || IsZoomed(h)))cmd=SW_SHOW;
+        if(!up && !large && IsZoomed(h)) {
+            cmd=SW_RESTORE;
+            sequence.cursor=stage+1;
+        }
         if(!resize(h,cmd)) {
             diagnostic("group scroll",GetLastError());
             sequence.cursor=up?stage:stage+1;
