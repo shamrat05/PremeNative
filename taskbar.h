@@ -5,7 +5,7 @@ namespace task {
 bool meter,edge=true;
 int scale=100,anchor=12;
 HWND badge,bar;
-HWINEVENTHOOK locations;
+HWINEVENTHOOK locations,windowsChanged;
 RECT bounds{},place{};
 int bottom;
 bool edgePending;
@@ -127,6 +127,8 @@ LRESULT CALLBACK draw(HWND h,UINT m,WPARAM w,LPARAM l) {
 }
 void hide() {
     if(badge && IsWindowVisible(badge))ShowWindow(badge,SW_HIDE);
+    if(windowsChanged){UnhookWinEvent(windowsChanged);windowsChanged=nullptr;}
+    KillTimer(host,40);
     KillTimer(host,36);
     ++generation;rates={};
 }
@@ -143,7 +145,9 @@ DWORD WINAPI findSpace(void*) {
         if(SUCCEEDED(CoCreateInstance(__uuidof(CUIAutomation),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&api)))) {
             int mid=(job.rect.top+job.rect.bottom)/2;
             DWORD pid=0;GetWindowThreadProcessId(job.taskbar,&pid);
+            RECT obstacle{};
             auto empty=[&](int x) {
+                obstacle={};
                 POINT pt{x,mid};
                 IUIAutomationElement* el=nullptr;
                 if(GetAncestor(WindowFromPoint(pt),GA_ROOT)!=job.taskbar ||
@@ -152,21 +156,43 @@ DWORD WINAPI findSpace(void*) {
                 el->get_CurrentClassName(&cls);el->get_CurrentProcessId(&process);
                 bool free=pid && DWORD(process)==pid && cls &&
                     (!lstrcmpW(cls,L"Taskbar.TaskbarFrameAutomationPeer") || !lstrcmpW(cls,L"Shell_TrayWnd"));
+                if(!free)el->get_CurrentBoundingRectangle(&obstacle);
                 SysFreeString(cls);el->Release();return free;
             };
-            int span=job.rect.right-job.rect.left-job.width-16;
-            int preferred=MulDiv(span,job.anchor,100);
-            for(int i=0;i<41 && span>=0;++i) {
-                int offset=preferred+((i+1)/2)*(i%2?-1:1)*(job.width/2);
-                if(offset<0 || offset>span)continue;
-                int left=job.rect.left+8+offset;
+            // TrayNotifyWnd includes empty padding that UIA can report as
+            // taskbar background. Reserve its entire rectangle.
+            RECT tray{};
+            HWND notifyArea=FindWindowExW(job.taskbar,nullptr,L"TrayNotifyWnd",nullptr);
+            int first=job.rect.left,last=job.rect.right;
+            if(notifyArea && IsWindowVisible(notifyArea) && GetWindowRect(notifyArea,&tray) &&
+               tray.left>=first && tray.right<=last && tray.left<tray.right) {
+                if(tray.right==last)last=tray.left;
+                else if(tray.left==first)first=tray.right;
+            }
+            int span=last-first-job.width;
+            int preferred=MulDiv(job.rect.right-job.rect.left-job.width,job.anchor,100)+job.rect.left-first;
+            if(preferred>span)preferred=span;
+            if(preferred<0)preferred=0;
+            // Walk away from each occupied rectangle by its exact bounds.
+            // A coarse step is only needed if the provider reports no bounds.
+            int lo=preferred,hi=preferred;
+            for(int i=0;i<48 && span>=0 && (lo>=0 || hi<=span);++i) {
+                bool leftward=hi>span || (lo>=0 && preferred-lo<=hi-preferred);
+                int offset=leftward?lo:hi;
+                int left=first+offset;
                 bool free=true;
-                for(int k=0;k<=4 && free;++k)free=empty(left+k*job.width/4);
+                for(int k=0;k<=6 && free;++k)free=empty(left+k*(job.width-1)/6);
                 if(free) {
                     int y=mid-job.height/2;
                     job.answer={left,y,left+job.width,y+job.height};
                     break;
                 }
+                bool known=obstacle.left>=job.rect.left && obstacle.right<=job.rect.right &&
+                    obstacle.left<left+job.width && obstacle.right>left && !IsRectEmpty(&obstacle) &&
+                    obstacle.right-obstacle.left<job.rect.right-job.rect.left;
+                int step=job.width/4;
+                if(lo==offset)lo=known?obstacle.left-first-job.width:offset-step;
+                if(hi==offset)hi=known?obstacle.right-first:offset+step;
             }
             api->Release();
         }
@@ -177,12 +203,13 @@ DWORD WINAPI findSpace(void*) {
     if(!PostMessageW(job.owner,found,0,0))InterlockedExchange(&busy,0);
     return 0;
 }
-void refresh();
 void show() {
     if(InterlockedCompareExchange(&busy,0,2)!=2)return;
-    if(search.version!=generation){refresh();return;}
+    if(search.version!=generation){refresh(true);return;}
     RECT r{};
-    if(!visible(r) || !EqualRect(&r,&search.rect) || bar!=search.taskbar || IsRectEmpty(&search.answer))return;
+    if(!visible(r) || !EqualRect(&r,&search.rect) || bar!=search.taskbar)return;
+    if(IsRectEmpty(&search.answer)){hide();return;}
+    if(badge && IsWindowVisible(badge) && EqualRect(&place,&search.answer))return;
     place=search.answer;
     if(!badge) {
         WNDCLASSW wc{};wc.lpfnWndProc=draw;wc.hInstance=GetModuleHandleW(nullptr);
@@ -203,11 +230,17 @@ void show() {
     InvalidateRect(badge,nullptr,FALSE);
     if(!SetTimer(host,36,1000,nullptr))hide();else sample();
 }
-void refresh() {
+void CALLBACK layoutChanged(HWINEVENTHOOK,DWORD,HWND,LONG,LONG,DWORD,DWORD);
+void refresh(bool recheck) {
     RECT r{};
     if(!visible(r)){hide();return;}
-    if(badge && IsWindowVisible(badge))return;
-    if(InterlockedCompareExchange(&busy,1,0))return;
+    if(!recheck && badge && IsWindowVisible(badge))return;
+    if(!windowsChanged)windowsChanged=SetWinEventHook(EVENT_OBJECT_SHOW,EVENT_OBJECT_HIDE,nullptr,
+        layoutChanged,0,0,WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
+    if(InterlockedCompareExchange(&busy,1,0)) {
+        if(recheck)SetTimer(host,40,300,nullptr);
+        return;
+    }
     int height=r.bottom-r.top-4;
     int limit=MulDiv(36*scale,GetDpiForWindow(bar),9600);
     if(height>limit)height=limit;
@@ -221,8 +254,21 @@ void sample() {
     reading.owner=host;reading.generation=generation;
     if(!QueueUserWorkItem(measure,nullptr,WT_EXECUTEDEFAULT))InterlockedExchange(&collecting,0);
 }
+// Explorer can recenter buttons without changing the taskbar rectangle.
+// Coalesce top-level app changes and only rescan while the bar is visible.
+void CALLBACK layoutChanged(HWINEVENTHOOK,DWORD,HWND h,LONG id,LONG child,DWORD,DWORD) {
+    if(!windowsChanged || !meter || !bar || !h || id!=OBJID_WINDOW || child || h==bar || guard::active)return;
+    if(IsWindow(h) && ((GetWindowLongPtrW(h,GWL_STYLE)&WS_CHILD) ||
+        (GetWindowLongPtrW(h,GWL_EXSTYLE)&(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE))))return;
+    RECT r{};
+    if(visible(r))SetTimer(host,40,240,nullptr);
+}
 void CALLBACK movedBar(HWINEVENTHOOK,DWORD,HWND h,LONG id,LONG child,DWORD,DWORD) {
-    if(h!=bar || id!=OBJID_WINDOW || child || !meter)return;
+    if(!meter || id!=OBJID_WINDOW || child || !bar)return;
+    if(h!=bar) {
+        if(windowsChanged && GetAncestor(h,GA_PARENT)==bar && !guard::active)SetTimer(host,40,200,nullptr);
+        return;
+    }
     RECT r{};
     if(!visible(r))hide();
     else SetTimer(host,37,40,nullptr);

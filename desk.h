@@ -83,6 +83,10 @@ void build() {
         int i=order[col];
         if(!GetDlgItem(window,10+i))button(10+i,sections[i],24+col*124,78,121,38);
     }
+    if(page==5) {
+        button(106,L"Left edge",24,487,244,39);
+        button(107,L"Beside tray",274,487,244,39);
+    }
     int row=0;
     for(int i=0;i<(page==0?10:page==1?8:page==3?7:page==5?4:6);++i) {
         if(page==0 && i>=4 && i<=6)continue;
@@ -122,9 +126,10 @@ void draw(DRAWITEMSTRUCT& d) {
     GetWindowTextW(d.hwndItem,label,96);
     int i=int(d.CtlID)-100;
     bool tab=i<0,selected=tab && int(d.CtlID)==10+(page==3?1:page>=4?3:page);
+    if(page==5 && ((i==6 && task::anchor==0) || (i==7 && task::anchor==100)))selected=true;
     bool down=d.itemState&ODS_SELECTED;
     box(dc,r,down?RGB(55,62,95):selected?blue:tab?RGB(25,28,39):card,12);
-    if (tab || i>=10 || (page==5 && i>=8)) text(dc,bold,selected?RGB(255,255,255):!tab?accent:muted,r,label,DT_CENTER);
+    if (tab || i>=10 || (page==5 && i>=6)) text(dc,bold,selected?RGB(255,255,255):!tab?accent:muted,r,label,DT_CENTER);
     else {
         bool on=false,slider=true;
         if (!page) on=enabled[i];
@@ -140,7 +145,9 @@ void draw(DRAWITEMSTRUCT& d) {
             }
         } else if(page==5) {
             slider=false;
-            if(i<2)swprintf_s(hint,L"%d%%",i?task::anchor:task::scale);
+            if(i==1 && (task::anchor==0 || task::anchor==100))
+                lstrcpyW(hint,task::anchor?L"Beside tray":L"Left edge");
+            else if(i<2)swprintf_s(hint,L"%d%%",i?task::anchor:task::scale);
             else lstrcpyW(hint,i==2?L"↺":L"‹");
         } else if(page==4) {
             bool values[]={task::meter,task::edge,enabled[Volume],pad::enabled,enabled[WheelMax],enabled[WheelMin]};
@@ -205,10 +212,13 @@ void command(int i) {
     if (i<0) {page=i==-87?4:i+90;build();return;}
     if(page==5) {
         if(i==3){page=4;build();return;}
+        if(i==6)task::anchor=0;
+        if(i==7)task::anchor=100;
         if(i==2){task::scale=100;task::anchor=12;}
         if(i==0 || i==9)task::scale=task::scale==130?80:task::scale+10;
         if(i==8 && task::scale>80)task::scale-=10;
-        if(i==1 || i==11)task::anchor=task::anchor==100?0:task::anchor+1;
+        if(i==1)task::anchor=task::anchor==100?0:task::anchor+1;
+        if(i==11 && task::anchor<100)++task::anchor;
         if(i==10 && task::anchor>0)--task::anchor;
         updateMeter();return;
     }

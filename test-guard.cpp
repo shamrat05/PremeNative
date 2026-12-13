@@ -73,6 +73,10 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
     if(desk::page!=5 || !capture(desk::window,L"screens/meter.png"))return 72;
     desk::command(9);desk::command(11);
     if(task::scale!=110 || task::anchor!=13)return 73;
+    desk::command(6);desk::command(10);
+    if(task::anchor!=0)return 75;
+    desk::command(7);desk::command(11);
+    if(task::anchor!=100)return 76;
     desk::command(2);desk::command(3);
     if(desk::page!=4 || task::scale!=100 || task::anchor!=12)return 74;
     desk::command(3);

@@ -69,7 +69,7 @@ With four minimized windows, scroll up once per step. Preme restores the first t
 
 **Watching a download?** Turn on **Show network speed in MB/s** under **Taskbar**. The arrows show received and sent megabytes per second across active physical adapters. The meter looks for spare space on the primary taskbar and hides during ScreenGuard. The bottom-edge option helps reveal an auto-hidden taskbar without changing your Windows preferences. If a window such as ChatGPT covers the exact monitor rectangle, Preme leaves one pixel at the bottom for Explorer when you reach the edge. Disable **Reveal auto-hidden taskbar at bottom edge** to opt out.
 
-**Make the meter fit.** Open **Taskbar → Adjust**. Use − or + for size, drag the position marker, or use the arrows for small moves. Preme saves the settings and looks for a nearby gap if an icon is in the way. Speeds below 1 MB/s show extra decimals. For example, 0.0024 MB/s means 2,400 bytes per second.
+**Make the meter fit.** Open **Taskbar → Adjust**. Choose **Left edge** for the first free spot, or **Beside tray** to sit next to the notification icons. If Widgets occupies the left edge, the meter sits just after it. Use − or + for size, drag the marker, or use the arrows for small moves. Preme saves the settings and looks for a nearby gap if an icon is in the way. Speeds below 1 MB/s show extra decimals. For example, 0.0024 MB/s means 2,400 bytes per second.
 
 <img src="screens/meter.png" width="340" alt="Network meter size controls and draggable taskbar position marker">
 

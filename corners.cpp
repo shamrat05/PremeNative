@@ -934,7 +934,7 @@ LRESULT CALLBACK panelProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
     return DefWindowProcW(h,msg,w,l);
 }
 
-namespace task {void hide();void refresh();}
+namespace task {void hide();void refresh(bool recheck=false);}
 #include "guard.h"
 #include "taskbar.h"
 int caption(HWND,POINT);
@@ -1477,6 +1477,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         if(w==36){task::sample();return 0;}
         if(w==37){KillTimer(host,37);task::refresh();return 0;}
         if(w==38){task::reveal();return 0;}
+        if(w==40){KillTimer(host,40);task::refresh(true);return 0;}
         if(w==39){KillTimer(host,39);task::clearEdge(true);return 0;}
         if (w==15) {
             KillTimer(host,15);
