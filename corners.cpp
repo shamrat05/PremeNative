@@ -471,8 +471,11 @@ void tick() {
     watch(!active ? 0 : fast ? 10 : 100);
 }
 
+void delayedTitleMove(HWND);
 void CALLBACK moved(HWINEVENTHOOK, DWORD event, HWND h, LONG object, LONG, DWORD, DWORD) {
-    if (object != OBJID_WINDOW || paused || benchmark || !enabled[Slide]) return;
+    if (object != OBJID_WINDOW || paused || benchmark) return;
+    if (event==EVENT_SYSTEM_MOVESIZESTART) delayedTitleMove(h);
+    if (!enabled[Slide]) return;
     POINT pt{};
     if (!GetCursorPos(&pt)) return;
     if (event == EVENT_SYSTEM_MOVESIZESTART) {
@@ -765,6 +768,13 @@ struct Gesture {
     ULONGLONG time{};
 };
 Gesture press, middle;
+// Some custom frames enter the move loop only after the initial hold
+// timer has fired. Revalidate on the existing move event, never poll.
+void delayedTitleMove(HWND h) {
+    if (press.hit==HTCLIENT && press.app.hwnd==h && GetTickCount64()-press.time>=470 &&
+        enabled[Pin] && !guard::active)
+        SetTimer(host,2,16,nullptr);
+}
 // Two short time buckets give a bounded estimate of release velocity even
 // on high polling-rate mice. Never query a foreign window from the hook.
 struct Trajectory {
@@ -1521,7 +1531,11 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
             if (titleHold && GetTickCount64()-press.time>=450 && enabled[Pin] && press.app.valid() && !guard::active && !inMenu &&
                 GetCursorPos(&p) && GetAncestor(WindowFromPoint(p),GA_ROOT)==press.app.hwnd &&
                 abs(p.x-press.origin.x)<5 && abs(p.y-press.origin.y)<5 &&
-                (GetAsyncKeyState(VK_LBUTTON)&0x8000) && !paused) pin(press.app.hwnd);
+                (GetAsyncKeyState(VK_LBUTTON)&0x8000) && !paused) {
+                HWND target=press.app.hwnd;
+                press={};
+                pin(target);
+            }
         }
         if (w==3) {
             KillTimer(host,3);

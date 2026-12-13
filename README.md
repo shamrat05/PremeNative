@@ -35,7 +35,7 @@ Each corner holds one window. Dropping a second window there returns the first o
 
 <img src="screens/pin.png" align="right" width="172" alt="Always on top confirmation with a blue pin">
 
-Hold still on an empty part of the title bar for about half a second. A small label confirms when Windows has applied the change. On a busy window you may see **Pinning…** briefly before **Always on top**. Hold again to unpin. A drag cancels the hold.
+Hold still on an empty part of the title bar for about half a second. Some apps draw their own title bars and take closer to a second to recognize the hold. A small label confirms when Windows has applied the change. On a busy window you may see **Pinning…** briefly before **Always on top**. Hold again to unpin. A drag cancels the hold.
 
 Pin a second window and Preme releases the first one. This applies to pins made by Preme in the current session.
 
