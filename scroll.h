@@ -5,13 +5,15 @@ struct Burst {
     ULONGLONG time{},padId{};
     int direction{},amount{};
     bool consumed{};
-    bool accept(short delta,ULONGLONG stamp,ULONGLONG gesture) {
+    UINT_PTR target{};
+    unsigned members{};
+    bool accept(short delta,ULONGLONG stamp,ULONGLONG gesture,UINT_PTR key=0,unsigned count=1) {
         if(!delta)return false;
         int sign=delta>0?1:-1;
-        if(gesture!=padId || (!gesture && (stamp-time>260 || direction!=sign))) {
+        if(gesture!=padId || (!gesture && (stamp-time>260 || direction!=sign || target!=key || members!=count))) {
             amount=0;consumed=false;
         }
-        time=stamp;direction=sign;padId=gesture;
+        time=stamp;direction=sign;padId=gesture;target=key;members=count;
         if(consumed)return false;
         amount+=delta;
         if(abs(amount)<WHEEL_DELTA)return false;
@@ -77,10 +79,7 @@ void step(HWND h,short delta,ULONGLONG stamp,ULONGLONG gesture) {
     Target app;
     auto feature=delta>0?WheelMax:WheelMin;
     if(!enabled[feature] || !app.capture(h,true) || !allowed(h,feature))return;
-    static HWND previous;
-    if(!gesture && !burst.consumed && previous!=h)burst={};
-    previous=h;
-    if(!burst.accept(delta,stamp,gesture))return;
+    if(!burst.accept(delta,stamp,gesture,reinterpret_cast<UINT_PTR>(h)))return;
     for(auto& s:slots)if(s.app.hwnd==h) {
         if(delta>0)restore(s);
         return;
@@ -324,7 +323,15 @@ struct Sequence {
 void groupStep(const Result& list,const Request& r) {
     bool up=r.delta>0;
     auto feature=up?WheelMax:WheelMin;
-    if(!enabled[feature] || !burst.accept(r.delta,r.stamp,r.gesture))return;
+    if(!enabled[feature] || !list.count)return;
+    // A group changes Z order when a member comes forward. Use a stable
+    // representative so one wheel burst cannot spill into a nearby group.
+    UINT_PTR key=reinterpret_cast<UINT_PTR>(list.items[0].hwnd);
+    for(unsigned i=1;i<list.count;++i) {
+        auto id=reinterpret_cast<UINT_PTR>(list.items[i].hwnd);
+        if(id<key)key=id;
+    }
+    if(!burst.accept(r.delta,r.stamp,r.gesture,key,list.count))return;
     bool allMinimized=up;
     for(unsigned i=0;allMinimized && i<list.count;++i)allMinimized=IsIconic(list.items[i].hwnd);
     if(allMinimized || !sequence.same(list))sequence.reset(list,up);

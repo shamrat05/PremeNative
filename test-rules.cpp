@@ -29,6 +29,13 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
  if(!burst.accept(120,100,1) || burst.accept(120,500,1) || burst.accept(-120,600,1) ||
     !burst.accept(120,700,2) || burst.accept(-30,800,0) || !burst.accept(-90,810,0) ||
     burst.accept(-120,830,0) || !burst.accept(-120,1200,0))return 31;
+ // Mouse fragments stay with one target. A single physical touchpad
+ // gesture still triggers at most one action across a target change.
+ burst={};
+ if(burst.accept(60,100,0,11,2) || burst.accept(60,190,0,22,2) ||
+    !burst.accept(60,205,0,22,2) || burst.accept(120,215,0,22,2) ||
+    !burst.accept(120,240,0,11,2) || !burst.accept(120,260,0,11,1) ||
+    !burst.accept(120,270,8,11,1) || burst.accept(120,290,8,22,2))return 61;
  // A left flick stays on the release side vertically. Short diagonals
  // follow both axes even when the press starts in the opposite quadrant.
  Trajectory motion{};

@@ -1,8 +1,8 @@
 #include <winver.h>
 1 ICON "PremeNative.ico"
 1 VERSIONINFO
-FILEVERSION 2,3,4,0
-PRODUCTVERSION 2,3,4,0
+FILEVERSION 2,3,5,0
+PRODUCTVERSION 2,3,5,0
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -12,11 +12,11 @@ BEGIN
   BEGIN
    VALUE "CompanyName", "CallCraft Studio"
    VALUE "FileDescription", "Preme Native with ScreenGuard"
-   VALUE "FileVersion", "2.3.4"
+   VALUE "FileVersion", "2.3.5"
    VALUE "InternalName", "PremeNative"
    VALUE "OriginalFilename", "PremeNative.exe"
    VALUE "ProductName", "Preme Native"
-   VALUE "ProductVersion", "2.3.4"
+   VALUE "ProductVersion", "2.3.5"
   END
  END
  BLOCK "VarFileInfo"
