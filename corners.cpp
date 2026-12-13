@@ -73,6 +73,8 @@ HWND host;
 NOTIFYICONDATAW tray{};
 UINT taskbarCreated;
 bool shortcuts[5]{}, paused, testing;
+constexpr UINT parkedCheckMs=300;
+constexpr UINT visibleCheckMs=100;
 UINT interval;
 void watch(UINT ms) {
     if (testing || ms == interval) return;
@@ -164,6 +166,8 @@ Target pinCandidate(HWND target=nullptr) {
 void CALLBACK activated(HWINEVENTHOOK,DWORD,HWND h,LONG,LONG,DWORD,DWORD) {
     Target app;
     if (app.capture(h,false,true)) lastPinApp=app;
+    if (interval==parkedCheckMs && h)
+        for (const auto& s:slots) if (s.app.hwnd==h) {watch(10);break;}
     if (h && (GetWindowLongPtrW(h,GWL_STYLE)&WS_MINIMIZEBOX) &&
         !(GetWindowLongPtrW(h,GWL_EXSTYLE)&WS_EX_TOOLWINDOW)) lastApp=h;
 }
@@ -367,7 +371,7 @@ bool fitCorner(Slot& s,LONG width,LONG height) {
 }
 
 void tick() {
-    bool active = false, fast = false;
+    bool active = false, fast = false, settled = true;
     POINT pt{};
     bool cursor = GetCursorPos(&pt);
     ULONGLONG now = GetTickCount64();
@@ -437,6 +441,7 @@ void tick() {
             fast=true;
             continue;
         }
+        if (s.phase!=Phase::parked || now<=s.deadline) settled=false;
         POINT expected=s.opening?s.shown:s.tucked;
         if (now>s.deadline && (abs(r.left-expected.x)>3 || abs(r.top-expected.y)>3)) {
             // A user moving a revealed window detaches it at its new position.
@@ -468,7 +473,7 @@ void tick() {
         watch(framePending?250:10);
         return;
     }
-    watch(!active ? 0 : fast ? 10 : 100);
+    watch(!active ? 0 : fast ? 10 : settled ? parkedCheckMs : visibleCheckMs);
 }
 
 void delayedTitleMove(HWND);
@@ -1109,11 +1114,16 @@ LRESULT CALLBACK mouseButton(int code,WPARAM msg,LPARAM l) {
         // Capture leaving a parked corner even on a fast out-and-back sweep
         // between two timer ticks. Keep all monitor queries out of the hook.
         POINT pt=reinterpret_cast<MSLLHOOKSTRUCT*>(l)->pt;
-        for (auto& s:slots) if (s.app.hwnd && !PtInRect(&s.hoverRect,pt)) {
+        bool wake=interval==visibleCheckMs;
+        for (auto& s:slots) if (s.app.hwnd) {
+            if (PtInRect(&s.hoverRect,pt)) {
+                if (s.armed && interval==parkedCheckMs) wake=true;
+                continue;
+            }
             s.armed=true;
             if (s.phase==Phase::parked) s.hover=0;
         }
-        if (interval==100) watch(10);
+        if (wake) watch(10);
     }
     if (code==HC_ACTION && !paused && !inMenu && !legacy &&
         (msg==WM_LBUTTONDOWN || msg==WM_LBUTTONUP || msg==WM_MBUTTONDOWN ||
@@ -1198,7 +1208,7 @@ void input(LPARAM l) {
     }
     if (data.header.dwType!=RIM_TYPEMOUSE) return;
     if (buttons) return; // Ignore queued raw mouse packets after a blackout.
-    if (interval==100 && (data.data.mouse.lLastX || data.data.mouse.lLastY)) watch(10);
+    if ((interval==visibleCheckMs || interval==parkedCheckMs) && (data.data.mouse.lLastX || data.data.mouse.lLastY)) watch(10);
     if (benchmark || legacy) return;
     auto flags=data.data.mouse.usButtonFlags;
     if (!flags) return;
@@ -1554,7 +1564,10 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         if (paused || inMenu || legacy || guard::active) return 0;
         switch (LOWORD(w)) {
         case WM_LBUTTONDOWN: startPress(pt); break;
-        case WM_LBUTTONUP: finishPress(pt); break;
+        case WM_LBUTTONUP:
+            finishPress(pt);
+            if (interval==parkedCheckMs) watch(10);
+            break;
         case WM_MBUTTONDOWN: mouseAction(pt,RI_MOUSE_MIDDLE_BUTTON_DOWN,0); break;
         case WM_MBUTTONUP: mouseAction(pt,RI_MOUSE_MIDDLE_BUTTON_UP,0); break;
         case WM_RBUTTONUP: mouseAction(pt,RI_MOUSE_RIGHT_BUTTON_UP,0); break;
