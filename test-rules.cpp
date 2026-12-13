@@ -4,6 +4,12 @@
 #undef wWinMain
 int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
  testing=true;
+ task::Screens layout{{{0,0,1920,1080},{-2560,-360,0,1080},{0,1080,3840,3240}},3};
+ if(layout.at({-1,1079})!=&layout.rects[1] || layout.at({0,1080})!=&layout.rects[2] ||
+    !layout.nearBottom({0,1077}) || !layout.nearBottom({-2560,1079}) ||
+    !layout.nearBottom({3839,3239}) || layout.nearBottom({1920,1079}) ||
+    layout.nearBottom({-1,1076}) || layout.nearBottom({0,1080}) ||
+    layout.nearBottom({3839,3240}))return 62;
  task::Rates rates{};
  task::Counter a[]={{1,5000000000ULL,30},{2,100,40}};
  task::Counter newer[]={{2,500100,500040},{1,5001500000ULL,500030}};

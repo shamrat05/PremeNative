@@ -9,6 +9,28 @@ HWINEVENTHOOK locations,windowsChanged;
 RECT bounds{},place{};
 int bottom;
 bool edgePending;
+// Only rectangle checks run in the mouse hook. Resolve Explorer's current
+// auto-hide registration on the UI thread after the edge dwell.
+struct Screens {
+    RECT rects[64]{};
+    unsigned count{};
+    const RECT* at(POINT p) const {
+        for(unsigned i=0;i<count;++i)
+            if(PtInRect(&rects[i],p))return &rects[i];
+        return nullptr;
+    }
+    bool nearBottom(POINT p) const {
+        auto screen=at(p);
+        return screen && p.y>=screen->bottom-3;
+    }
+} screens;
+BOOL CALLBACK collectMonitor(HMONITOR monitor,HDC,LPRECT,LPARAM context) {
+    auto& out=*reinterpret_cast<Screens*>(context);
+    MONITORINFO info{};info.cbSize=sizeof info;
+    if(GetMonitorInfoW(monitor,&info) && !(info.dwFlags&MONITORINFOF_PRIMARY) && out.count<64)
+        out.rects[out.count++]=info.rcMonitor;
+    return TRUE;
+}
 constexpr UINT update=WM_APP+17,found=WM_APP+18;
 struct Counter { ULONG64 id,down,up; };
 struct Rates {
@@ -286,6 +308,7 @@ void stop() {
     KillTimer(host,37);KillTimer(host,38);KillTimer(host,39);
     edgePending=false;
     if(badge)DestroyWindow(badge);
+    screens.count=0;
     badge=bar=nullptr;
 }
 void setup() {
@@ -296,54 +319,78 @@ void setup() {
     MONITORINFO mi{};mi.cbSize=sizeof mi;
     if(!GetMonitorInfoW(MonitorFromWindow(bar,MONITOR_DEFAULTTOPRIMARY),&mi))return;
     bottom=mi.rcMonitor.bottom;
+    screens.rects[0]=mi.rcMonitor;
+    screens.count=1;
+    if(GetSystemMetrics(SM_CMONITORS)>1)
+        EnumDisplayMonitors(nullptr,nullptr,collectMonitor,reinterpret_cast<LPARAM>(&screens));
     DWORD pid=0;GetWindowThreadProcessId(bar,&pid);
     if(!meter || !pid)return;
     locations=SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE,EVENT_OBJECT_LOCATIONCHANGE,nullptr,movedBar,pid,0,WINEVENT_OUTOFCONTEXT);
     refresh();
 }
 void movement(POINT pt) {
-    if(!bar || edgePending || (!edge && !meter) || pt.y<bottom-3 || pt.y>=bottom ||
-       pt.x<bounds.left || pt.x>=bounds.right)return;
+    if(!bar || edgePending || (!edge && !meter) || !screens.nearBottom(pt))return;
+    if(!edge && !PtInRect(&screens.rects[0],pt))return;
     edgePending=PostMessageW(host,update,0,0)!=FALSE;
+}
+bool bottomBar(POINT pt,bool fromGesture,RECT& monitor,HWND& target,RECT& frame) {
+    auto screen=screens.at(pt);
+    if(!screen || (!fromGesture && pt.y<screen->bottom-3))return false;
+    monitor=*screen;
+    APPBARDATA data{};data.cbSize=sizeof data;data.rc=monitor;data.uEdge=ABE_BOTTOM;
+    target=reinterpret_cast<HWND>(SHAppBarMessage(ABM_GETAUTOHIDEBAREX,&data));
+    if(!target || !GetWindowRect(target,&frame) || frame.left!=monitor.left ||
+       frame.right!=monitor.right || frame.bottom<monitor.bottom-3 ||
+       pt.y<monitor.bottom-(frame.bottom-frame.top))return false;
+    // Respect Explorer's actual activation strip. The wider gesture
+    // check also covers the taskbar's last visible position after a swipe.
+    if(!fromGesture && pt.y<frame.top && pt.y<monitor.bottom-1)return false;
+    DWORD pid=0,shell=0;
+    GetWindowThreadProcessId(target,&pid);
+    GetWindowThreadProcessId(bar,&shell);
+    wchar_t cls[48]{};
+    return shell && shell==pid && GetClassNameW(target,cls,48) &&
+        (target==bar ? !lstrcmpW(cls,L"Shell_TrayWnd") : !lstrcmpW(cls,L"Shell_SecondaryTrayWnd"));
 }
 // A custom application frame can cover the exact monitor rectangle,
 // causing Explorer to treat it as exclusive even after a normal restore.
-void clearEdge(bool fromGesture=false) {
-    POINT pt{};
-    if(!edge || paused || guard::active || inMenu || !bar || !GetCursorPos(&pt) ||
-       pt.y<bottom-(fromGesture?bounds.bottom-bounds.top:3) || pt.y>=bottom || pt.x<bounds.left || pt.x>=bounds.right ||
-       (GetAsyncKeyState(VK_LBUTTON)&0x8000))return;
+void uncover(HWND target,const RECT& monitor,POINT pt) {
     HWND h=GetForegroundWindow();
     RECT r{};
-    if(!h || h==bar || GetAncestor(WindowFromPoint(pt),GA_ROOT)!=h ||
-       !GetWindowRect(h,&r) || r.bottom!=bottom || r.left!=bounds.left || r.right!=bounds.right)return;
-    MONITORINFO mi{};mi.cbSize=sizeof mi;
-    if(!GetMonitorInfoW(MonitorFromWindow(bar,MONITOR_DEFAULTTONULL),&mi) ||
-       !EqualRect(&r,&mi.rcMonitor))return;
+    if(!h || h==target || GetAncestor(WindowFromPoint(pt),GA_ROOT)!=h ||
+       !GetWindowRect(h,&r) || !EqualRect(&r,&monitor))return;
     auto style=GetWindowLongPtrW(h,GWL_STYLE);
     Target app;
     if((style&(WS_POPUP|WS_CHILD)) || !(style&WS_MAXIMIZEBOX) ||
        !(style&WS_MINIMIZEBOX) || (!IsZoomed(h) && (style&WS_CAPTION)!=WS_CAPTION) ||
        !app.capture(h) || !allowed(h,WheelMax))return;
-    APPBARDATA data{};data.cbSize=sizeof data;
-    if((SHAppBarMessage(ABM_GETSTATE,&data)&ABS_AUTOHIDE) && GetForegroundWindow()==h)
+    if(GetForegroundWindow()==h)
         SetWindowPos(h,nullptr,0,0,r.right-r.left,r.bottom-r.top-1,
             SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOMOVE|SWP_ASYNCWINDOWPOS);
+}
+void clearGestureEdge() {
+    POINT pt{};RECT monitor{},frame{};HWND target=nullptr;
+    if(!edge || paused || guard::active || inMenu || !bar || !GetCursorPos(&pt) ||
+       (GetAsyncKeyState(VK_LBUTTON)&0x8000))return;
+    HWND h=GetForegroundWindow();
+    RECT r{};
+    if(!h || GetAncestor(WindowFromPoint(pt),GA_ROOT)!=h || !GetWindowRect(h,&r))return;
+    auto screen=screens.at(pt);
+    if(screen && EqualRect(screen,&r) && bottomBar(pt,true,monitor,target,frame))
+        uncover(target,monitor,pt);
 }
 void reveal() {
     KillTimer(host,38);
     edgePending=false;
-    if(guard::active || inMenu || !bar)return;
-    clearEdge();
-    POINT p{};RECT r{};
-    if(edge && GetCursorPos(&p) && p.y>=bottom-3 && p.y<bottom && p.x>=bounds.left && p.x<bounds.right &&
-       GetWindowRect(bar,&r) && r.top>=bottom-3 && !(GetAsyncKeyState(VK_LBUTTON)&0x8000)) {
-        APPBARDATA data{};data.cbSize=sizeof data;
-        if(SHAppBarMessage(ABM_GETSTATE,&data)&ABS_AUTOHIDE) {
-            // Let Explorer handle its own hover and subsequent dismissal.
-            ScreenToClient(bar,&p);
-            PostMessageW(bar,WM_MOUSEMOVE,0,MAKELPARAM(p.x,p.y));
-        }
+    if(guard::active || inMenu || !bar || paused)return;
+    POINT p{};RECT monitor{},frame{};HWND target=nullptr;
+    if(!GetCursorPos(&p))return;
+    if(edge && !(GetAsyncKeyState(VK_LBUTTON)&0x8000) &&
+       bottomBar(p,false,monitor,target,frame)) {
+        uncover(target,monitor,p);
+        // Let Explorer handle its own hover and subsequent dismissal.
+        if(frame.top>=monitor.bottom-3 && ScreenToClient(target,&p))
+            PostMessageW(target,WM_MOUSEMOVE,0,MAKELPARAM(p.x,p.y));
     }
     if(meter)SetTimer(host,37,280,nullptr);
 }
