@@ -1,10 +1,10 @@
 <div align="center">
 
-# Preme Native for Windows
+# Preme Native by CallCraft Studio
 
 [![Preme Native window controls for Windows 11 by CallCraft Studio](screens/share.png)](https://callcraftstudio.com/preme-native/)
 
-**Preme Native is a free Windows 11 window manager. Park a chat in a corner, keep a PDF on top or scroll between windows on the taskbar. ScreenGuard fades your screen to black when you step away.**
+**Preme Native by CallCraft Studio is a free Windows 11 window manager. Park a chat in a corner, keep a PDF on top or scroll between windows on the taskbar. ScreenGuard fades your screen to black when you step away.**
 
 [Download PremeNative.exe](https://github.com/shamrat05/PremeNative/releases/latest/download/PremeNative.exe)  ·  [Release notes and checksum](https://github.com/shamrat05/PremeNative/releases/latest)  ·  [CallCraft Studio](https://callcraftstudio.com/preme-native/)
 
