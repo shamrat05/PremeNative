@@ -7,9 +7,14 @@ New-Item -Type Directory $root | Out-Null
 $source=Join-Path $root 'PremeNative.exe'
 $dest=Join-Path $root 'Preme Native.exe'
 $log=Join-Path $root 'diagnostic.log'
-function Invoke-SetupTest([int]$expect) {
-    $process=Start-Process $source -ArgumentList '--install' -Wait:$false -WindowStyle Hidden -PassThru
+function Invoke-SetupTest([int]$expect,[string]$argument='--install') {
+    $process=Start-Process $source -ArgumentList $argument -Wait:$false -WindowStyle Hidden -PassThru
     if(!$process.WaitForExit(35000) -or $process.ExitCode -ne $expect) {
+        # A misparsed switch can leave the isolated source running as a tray app.
+        if(!$process.HasExited -and $process.Path -eq $source) {
+            $process.Kill()
+            $null=$process.WaitForExit(5000)
+        }
         Get-Content $log -Tail 10
         throw "Unexpected setup result $($process.ExitCode), expected $expect"
     }
@@ -48,8 +53,8 @@ try {
     Invoke-SetupTest 0
     if(!(Test-Path "$log.1")){throw 'Log rotation'}
     'Clean install, tray readiness and log rotation passed'
-    Invoke-SetupTest 0
-    'Running update passed'
+    Invoke-SetupTest 0 '--install '
+    'Running update with trailing whitespace passed'
     Stop-SetupFixture
     $stream=[IO.File]::Open($dest,'Open','Read','Read')
     try {Invoke-SetupTest 81} finally {$stream.Dispose()}

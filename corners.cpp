@@ -1819,6 +1819,14 @@ int selfTest(HINSTANCE inst) {
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     if(!wcsncmp(args,L"--pin-once",10))return args[10]==L' '?pinOnce(args+11):ERROR_INVALID_PARAMETER;
+    // Windows PowerShell 5.1 Start-Process appends a space to switches.
+    // Normalize single switches only. Leave the privileged helper parser strict.
+    wchar_t single[64]{};
+    const size_t len=wcscspn(args,L" \t");
+    if(len && len<64 && args[len] && !args[len+wcsspn(args+len,L" \t")]) {
+        memcpy(single,args,len*sizeof(wchar_t));
+        args=single;
+    }
     WNDCLASSW wc{};
     wc.lpfnWndProc=proc;
     wc.hInstance=inst;

@@ -355,16 +355,21 @@ bool bottomBar(POINT pt,bool fromGesture,RECT& monitor,HWND& target,RECT& frame)
 // A custom application frame can cover the exact monitor rectangle,
 // causing Explorer to treat it as exclusive even after a normal restore.
 void uncover(HWND target,const RECT& monitor,POINT pt) {
-    HWND h=GetForegroundWindow();
+    // A smaller pinned foreground window can leave a monitor-sized
+    // background frame directly under the pointer. Keep focus unchanged.
+    HWND h=GetAncestor(WindowFromPoint(pt),GA_ROOT);
     RECT r{};
-    if(!h || h==target || GetAncestor(WindowFromPoint(pt),GA_ROOT)!=h ||
-       !GetWindowRect(h,&r) || !EqualRect(&r,&monitor))return;
+    if(!h || h==target || IsIconic(h) || !GetWindowRect(h,&r) ||
+       !EqualRect(&r,&monitor))return;
     auto style=GetWindowLongPtrW(h,GWL_STYLE);
     Target app;
     if((style&(WS_POPUP|WS_CHILD)) || !(style&WS_MAXIMIZEBOX) ||
        !(style&WS_MINIMIZEBOX) || (!IsZoomed(h) && (style&WS_CAPTION)!=WS_CAPTION) ||
        !app.capture(h) || !allowed(h,WheelMax))return;
-    if(GetForegroundWindow()==h)
+    POINT current{};
+    if(app.valid() && GetCursorPos(&current) && current.y==pt.y &&
+       GetAncestor(WindowFromPoint(current),GA_ROOT)==h &&
+       GetWindowRect(h,&r) && EqualRect(&r,&monitor))
         SetWindowPos(h,nullptr,0,0,r.right-r.left,r.bottom-r.top-1,
             SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOMOVE|SWP_ASYNCWINDOWPOS);
 }

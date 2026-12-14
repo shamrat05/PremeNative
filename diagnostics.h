@@ -18,7 +18,7 @@ void diagnostic(const char* operation,DWORD error=0) {
     SYSTEMTIME t{};
     GetSystemTime(&t);
     char line[256]{};
-    int n=sprintf_s(line,"%04u-%02u-%02uT%02u:%02u:%02uZ 2.3.7 pid=%lu %s code=%lu\r\n",
+    int n=sprintf_s(line,"%04u-%02u-%02uT%02u:%02u:%02uZ 2.3.8 pid=%lu %s code=%lu\r\n",
         t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond,GetCurrentProcessId(),operation,error);
     DWORD written;
     if(n>0)WriteFile(f,line,DWORD(n),&written,nullptr);
