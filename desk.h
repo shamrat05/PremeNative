@@ -176,12 +176,25 @@ void box(HDC dc,RECT r,COLORREF c,int radius) {
     SetDCBrushColor(dc,c);
     RoundRect(dc,r.left,r.top,r.right,r.bottom,px(radius),px(radius));
 }
+int routine;
+void populateTimes() {
+    using namespace guard::pace;
+    DWORD values[]={cycles[routine].work,cycles[routine].rest,limits[routine].stop,limits[routine].lock};
+    for(int i=0;i<8;++i){
+        DWORD v=values[i/2];
+        HWND field=GetDlgItem(window,120+i);
+        if(v)SetDlgItemInt(window,120+i,i%2?v%60:v/60,FALSE);
+        else SetWindowTextW(field,L"");
+        ShowWindow(field,i<4 && routine!=4?SW_HIDE:SW_SHOWNA);
+    }
+    RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
+}
 void build() {
     KillTimer(window,86);
     for(auto& s:states)s={};
     bool shown=IsWindowVisible(window);
     if(shown)SendMessageW(window,WM_SETREDRAW,FALSE,0);
-    for(int i=0;i<4;++i)if(HWND old=GetDlgItem(window,120+i))DestroyWindow(old);
+    for(int i=0;i<8;++i)if(HWND old=GetDlgItem(window,120+i))DestroyWindow(old);
     for (int i=0;i<12;++i) if (HWND old=GetDlgItem(window,100+i)) DestroyWindow(old);
     auto button=[](int id,const wchar_t* label,int x,int y,int width,int height) {
         HWND h=CreateWindowExW(0,L"BUTTON",label,WS_VISIBLE|WS_CHILD|WS_TABSTOP|BS_OWNERDRAW,px(x),px(y),px(width),px(height),
@@ -198,18 +211,18 @@ void build() {
     }
     if(page==6) {
         using namespace guard::pace;
-        for(int i=0;i<count;++i)button(100+i,cycles[i].name,232,100+55*i,540,51);
-        for(int i=0;i<4;++i) {
-            DWORD secs=i<2?cycles[4].work:cycles[4].rest;
-            wchar_t value[8]{};swprintf_s(value,L"%02lu",i%2?secs%60:secs/60);
-            int x=232+(i/2)*186+(i%2)*86;
-            HWND field=CreateWindowExW(0,L"EDIT",value,WS_VISIBLE|WS_CHILD|WS_TABSTOP|ES_NUMBER|ES_CENTER|WS_BORDER,
-                px(x),px(423),px(51),px(29),window,reinterpret_cast<HMENU>(INT_PTR(120+i)),GetModuleHandleW(nullptr),nullptr);
+        for(int i=0;i<count;++i)button(100+i,cycles[i].name,232,90+43*i,540,39);
+        for(int i=0;i<8;++i) {
+            int x=232+280*((i/2)%2)+121*(i%2);
+            HWND field=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_TABSTOP|ES_NUMBER|ES_CENTER|WS_BORDER|ES_AUTOHSCROLL,
+                px(x),px(341+78*(i/4)),px(80),px(29),window,reinterpret_cast<HMENU>(INT_PTR(120+i)),GetModuleHandleW(nullptr),nullptr);
             SendMessageW(field,WM_SETFONT,reinterpret_cast<WPARAM>(normal),TRUE);
-            SendMessageW(field,EM_SETLIMITTEXT,i%2?2:3,0);
+            SendMessageW(field,EM_SETLIMITTEXT,8,0);
         }
-        button(105,L"Start custom",610,414,162,45);
-        button(106,L"Stop",232,480,540,46);
+        button(105,L"Start",232,489,264,42);
+        button(106,L"Stop",504,489,268,42);
+        routine=mode;
+        populateTimes();
     }
     if(page==5) {
         button(106,L"Left edge",232,487,266,42);
@@ -247,7 +260,7 @@ void draw(DRAWITEMSTRUCT& d) {
     int i=int(d.CtlID)-100;
     bool tab=i<0,selected=tab && nav[d.CtlID-10]==page;
     if(page==5 && ((i==6 && task::anchor==0) || (i==7 && task::anchor==100)))selected=true;
-    if(page==6 && !tab)selected=(i==guard::pace::mode && guard::enabled) || i==5;
+    if(page==6 && !tab)selected=i==routine || i==5;
     bool down=d.itemState&ODS_SELECTED;
     if((d.itemState&ODS_FOCUS) && !(d.itemState&ODS_NOFOCUSRECT)){
         box(dc,r,accent,16);
@@ -262,12 +275,17 @@ void draw(DRAWITEMSTRUCT& d) {
         text(dc,bold,selected||hover==d.hwndItem?ink:muted,r,label);
     } else if(page==6) {
         using namespace guard::pace;
-        if(i==5)text(dc,bold,ink,r,label,DT_CENTER);
+        if(i==5) {
+            swprintf_s(label,L"%s %s",guard::enabled && mode==routine?L"Restart":L"Start",cycles[routine].name);
+            text(dc,bold,ink,r,label,DT_CENTER);
+        }
         else if(i==6) {
-            text(dc,bold,guard::enabled?ink:muted,r,guard::enabled?L"Stop automatic blackout":L"Automatic blackout is off",DT_CENTER);
+            if(guard::enabled)swprintf_s(label,L"Stop %s",cycles[mode].name);
+            else lstrcpyW(label,L"Off");
+            text(dc,bold,guard::enabled?ink:muted,r,label,DT_CENTER);
         } else {
             wchar_t desc[96]{};detail(i,desc);
-            text(dc,symbol,selected?accent:muted,{px(9),0,px(40),r.bottom},selected?L"\ue73e":L"\ue768",DT_CENTER);
+            text(dc,symbol,selected?accent:muted,{px(9),0,px(40),r.bottom},selected?L"\ue73e":L"\uecca",DT_CENTER);
             r.left=px(46);r.right-=px(16);
             text(dc,bold,ink,r,label);
             text(dc,normal,selected?ink:muted,r,desc,DT_RIGHT);
@@ -371,26 +389,40 @@ void command(int i) {
             if(guard::enabled)guard::toggleShield(false);
             return;
         }
-        if(i==5 || i==4) {
-            DWORD secs[2]{};
-            for(int j=0;j<4;++j) {
-                BOOL ok=FALSE;
-                UINT v=GetDlgItemInt(window,120+j,&ok,FALSE);
-                if(!ok || v>(j%2?59U:599U)) {
-                    SetFocus(GetDlgItem(window,120+j));
-                    statusTip(j%2?L"Seconds must be 0–59":L"Minutes must be 0–599");return;
-                }
-                secs[j/2]+=v*(j%2?1:60);
+        if(i<5) {
+            if(i!=routine){routine=i;populateTimes();}
+            return;
+        }
+        if(i!=5)return;
+        DWORD secs[4]{};
+        for(int j=routine==4?0:4;j<8;++j) {
+            HWND field=GetDlgItem(window,120+j);
+            if(!GetWindowTextLengthW(field))continue;
+            BOOL ok=FALSE;
+            UINT v=GetDlgItemInt(window,120+j,&ok,FALSE);
+            DWORD max=j<4?35999:maxLimit;
+            if(!ok || v>max || secs[j/2]+v*(j%2?1:60)>max) {
+                SetFocus(field);
+                statusTip(j<4?L"Maximum 599 min 59 sec":L"Maximum 9999 min 59 sec");return;
             }
+            secs[j/2]+=v*(j%2?1:60);
+        }
+        if(secs[2] && secs[3]>secs[2]) {
+            SetFocus(GetDlgItem(window,126));
+            statusTip(L"Lock must be at or before stop");return;
+        }
+        if(routine==4) {
             if(!secs[0] || !secs[1]) {
                 SetFocus(GetDlgItem(window,secs[0]?122:120));
                 statusTip(L"Use at least 1 second per phase");return;
             }
             cycles[4].work=secs[0];cycles[4].rest=secs[1];
-            guard::put(L"PaceWork",secs[0]);guard::put(L"PaceRest",secs[1]);i=4;
+            guard::put(L"PaceWork",secs[0]);guard::put(L"PaceRest",secs[1]);
         }
+        saveLimits(routine,{secs[2],secs[3]});
+        populateTimes();
         guard::pace::close();guard::arrows(false);
-        guard::pace::select(i);
+        guard::pace::select(routine);
         if(!guard::enabled)guard::toggleShield(false);
         return;
     }
@@ -534,7 +566,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
             L"Choose when ScreenGuard stays completely black.",
             L"Scroll over an app icon or a title bar to change window size.",
             L"See download and upload speeds in megabytes per second.",
-            L"Choose a cycle to start. Screen time / break time repeats until stopped."};
+            L"Choose a routine, set optional timers, then press Start."};
         text(dc,normal,muted,{px(232),px(56),px(777),px(83)},help[page]);
         if(page==5) {
             text(dc,normal,muted,{px(232),px(382),px(772),px(420)},L"Drag to position the meter between taskbar icons.");
@@ -545,12 +577,21 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
             box(dc,{px(x-10),px(444),px(x+10),px(464)},accent,20);
         }
         if(page==6) {
-            for(int j=0;j<2;++j) {
-                int x=232+186*j;
-                text(dc,bold,ink,{px(x),px(382),px(x+175),px(414)},j?L"Break":L"Screen time");
-                text(dc,small,muted,{px(x+54),px(423),px(x+85),px(452)},L"min");
-                text(dc,small,muted,{px(x+141),px(423),px(x+177),px(452)},L"sec");
+            const wchar_t* names[]={L"Screen time",L"Break",L"Stop after",L"Lock Windows after"};
+            if(routine!=4) {
+                const wchar_t* helpText[]={L"Black out after inactivity. Click or press a key to return.",
+                    L"Every 20 minutes, look 20 feet away for 20 seconds.",
+                    L"Work for 25 minutes, then take 5 minutes away.",
+                    L"Work for 55 minutes, then take a 5-minute break."};
+                text(dc,normal,muted,{px(232),px(311),px(772),px(374)},helpText[routine]);
             }
+            for(int j=routine==4?0:2;j<4;++j) {
+                int x=232+280*(j%2),y=341+78*(j/2);
+                text(dc,bold,ink,{px(x),px(y-33),px(x+255),px(y-2)},names[j]);
+                text(dc,small,muted,{px(x+85),px(y),px(x+120),px(y+29)},L"min");
+                text(dc,small,muted,{px(x+206),px(y),px(x+249),px(y+29)},L"sec");
+            }
+            text(dc,small,muted,{px(232),px(450),px(772),px(484)},L"Both timers count from Start. Leave blank to run indefinitely without locking.");
         }
         const wchar_t* footer[]={L"Ctrl + Alt + 1–4 parks a window. Ctrl + Alt + 0 restores all.",
             guard::hotkey?L"Ctrl + Space turns ScreenGuard on or off. Win + L locks your PC.":L"Ctrl + Space is unavailable. Use the switch above.",

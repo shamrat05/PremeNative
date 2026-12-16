@@ -9,6 +9,30 @@ int mode;
 bool resting,warned;
 ULONGLONG due,closeAt;
 HWND picker;
+// Session deadlines span every work and rest phase. They are never written
+// to disk or restarted by a wake, preview or display change.
+struct Limits { DWORD stop,lock; };
+Limits limits[count]{};
+ULONGLONG stopAt,lockAt;
+constexpr DWORD maxLimit=599999;
+void saveLimits(int index,Limits value) {
+    limits[index]=value;
+    wchar_t key[32]{};
+    swprintf_s(key,L"PaceStop%d",index);put(key,value.stop);
+    swprintf_s(key,L"PaceLock%d",index);put(key,value.lock);
+}
+void scheduleLimit(ULONGLONG now) {
+    KillTimer(host,28);
+    auto next=stopAt && (!lockAt || stopAt<lockAt)?stopAt:lockAt;
+    if(next)SetTimer(host,28,next>now?UINT(next-now):1,nullptr);
+}
+void session() {
+    auto now=GetTickCount64();
+    Limits v=enabled && !picker?limits[mode]:Limits{};
+    stopAt=v.stop?now+1000ULL*v.stop:0;
+    lockAt=v.lock?now+1000ULL*v.lock:0;
+    scheduleLimit(now);
+}
 void restart() {
     warned=false;
     KillTimer(host,27);
@@ -18,11 +42,21 @@ void restart() {
     if(enabled && ms && !picker)SetTimer(host,27,ms,nullptr);
 }
 void load() {
+    for(int i=0;i<count;++i) {
+        wchar_t key[32]{};
+        swprintf_s(key,L"PaceStop%d",i);DWORD stop=get(key,0);
+        swprintf_s(key,L"PaceLock%d",i);DWORD lock=get(key,0);
+        if(stop>maxLimit)stop=0;
+        if(lock>maxLimit || (stop && lock>stop))lock=0;
+        limits[i]={stop,lock};
+    }
     DWORD selected=get(L"PaceMode",0);
     mode=selected<count?int(selected):0;
     DWORD work=get(L"PaceWork",1800),rest=get(L"PaceRest",60);
     if(work>=1 && work<=35999 && rest>=1 && rest<=35999)
         cycles[4]={L"Custom",work,rest};
+    // A finite or locking session requires an explicit start after sign-in.
+    if(limits[mode].stop || limits[mode].lock)enabled=false;
     restart();
 }
 void duration(wchar_t (&out)[48],DWORD secs) {
@@ -46,7 +80,7 @@ void close() {
 void select(int index) {
     mode=index;put(L"PaceMode",mode);
     quietUntil=GetTickCount64()+1000ULL*delay;
-    restart();refresh();
+    restart();session();refresh();
 }
 LRESULT CALLBACK paint(HWND h,UINT m,WPARAM w,LPARAM l) {
     if(m==WM_NCHITTEST)return HTTRANSPARENT;
@@ -80,21 +114,28 @@ LRESULT CALLBACK paint(HWND h,UINT m,WPARAM w,LPARAM l) {
         line(y,cycles[i].name,body,i==mode?ink:muted);
         line(y,desc,body,i==mode?ink:muted,true);
     }
-    line(235,mode==1?L"Look 20 feet away during each break.":L"Screen time  /  Break     ·     Ctrl + Space to stop",body,muted);
+    auto v=limits[mode];
+    if(v.stop || v.lock) {
+        wchar_t a[48]=L"Never",b[48]=L"Never",info[128]{};
+        if(v.stop)duration(a,v.stop);
+        if(v.lock)duration(b,v.lock);
+        swprintf_s(info,L"Stop  %s     ·     Lock  %s",a,b);
+        line(235,info,body,accent);
+    } else line(235,mode==1?L"Look 20 feet away during each break.":L"Screen time  /  Break     ·     Ctrl + Space to stop",body,muted);
     RestoreDC(dc,saved);DeleteObject(title);DeleteObject(body);
     if(m==WM_PAINT)EndPaint(h,&ps);
     return 0;
 }
 void arm() {
     closeAt=GetTickCount64()+3000;
-    if(!SetTimer(host,26,3000,nullptr)){close();restart();}
+    if(!SetTimer(host,26,3000,nullptr)){close();restart();session();}
 }
 void timeout() {
     auto now=GetTickCount64();
     if(!picker){KillTimer(host,26);return;}
     if(now>=closeAt || !SetTimer(host,26,UINT(closeAt-now),nullptr)){
         close();
-        restart();
+        restart();session();
     }
 }
 bool open() {
@@ -116,7 +157,7 @@ bool open() {
     HRGN region=CreateRoundRectRgn(0,0,width+1,height+1,dpi/4,dpi/4);
     if(!SetWindowRgn(picker,region,FALSE))DeleteObject(region);
     ShowWindow(picker,SW_SHOWNOACTIVATE);arm();
-    if(picker)KillTimer(host,27);
+    if(picker){KillTimer(host,27);session();}
     return picker!=nullptr;
 }
 void step(int direction) {

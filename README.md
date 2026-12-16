@@ -81,6 +81,14 @@ No keyboard shortcut is reserved for this switch. Older touchpads that send only
 
 ## Pace · A screen break timer for Windows 11
 
+**Set an end time.** Choose any routine, then enter minutes, seconds or both and press **Start**. Each routine remembers its own timers. Both count from the start of the session, including breaks.
+
+- **Stop after** ends the session. Leave it blank to keep going.
+- **Lock Windows after** requests a one-time lock. Leave it blank to skip locking. Set both timers to the same time to stop and lock together.
+- Stopping manually cancels pending timers. After restarting Preme, a routine with either timer set waits for you to start it again.
+
+For a 90-second Custom break, leave minutes blank and enter 90 under seconds. Pace displays it as 1 min 30 sec when you start.
+
 You sit down to fix one line. Forty minutes later, you’re still looking at the same screen. **Pace** gives you a moment to look away, then brings your work back without a click. Your apps stay open.
 
 <img src="screens/pace.png" width="580" alt="Pace presets and custom minutes and seconds for each part of a break cycle">

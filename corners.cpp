@@ -1515,6 +1515,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         if (w==20) {guard::idle();return 0;}
         if (w==21) {guard::tickGuard();return 0;}
         if(w==26){guard::pace::timeout();return 0;}
+        if(w==28){guard::checkLimits(GetTickCount64());return 0;}
         if(w==27){
             KillTimer(host,27);
             if(guard::enabled && guard::pace::mode && !guard::active && !guard::pace::picker) {
@@ -1667,7 +1668,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         if (h==host) {
             task::stop();
             guard::clear();
-            KillTimer(host,27);
+            KillTimer(host,27);KillTimer(host,28);
             if(desk::window) DestroyWindow(desk::window);
             dismissTip();
             if (panel) DestroyWindow(panel);

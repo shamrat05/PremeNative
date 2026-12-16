@@ -316,7 +316,7 @@ void toggleShield(bool announce=true) {
     arrows(false);
     if(active) wake();
     enabled=!enabled && startIdleTimer();
-    pace::restart();
+    pace::restart();pace::session();
     put(L"GuardEnabled",enabled);
     quietUntil=GetTickCount64()+delay*1000ULL;
     announceAfterWake=announce && active;
@@ -499,7 +499,22 @@ void tickGuard() {
         if(!SetTimer(host,21,preview?200:500,nullptr))clear();
     }
 }
+void checkLimits(ULONGLONG now,BOOL (WINAPI *lockWindows)()=LockWorkStation) {
+    if(!enabled || pace::picker)return;
+    bool lock=pace::lockAt && now>=pace::lockAt;
+    bool stop=pace::stopAt && now>=pace::stopAt;
+    if(!lock && !stop)return;
+    // Consume first, even if Windows refuses the request or pumps messages.
+    if(lock)pace::lockAt=0;
+    if(stop)toggleShield(false);
+    else pace::scheduleLimit(now);
+    if(lock && !lockWindows()) {
+        diagnostic("Pace lock",GetLastError());
+        notify(L"Windows could not lock. Press Win + L to lock manually.");
+    } else if(stop && !lock && !active)statusTip(L"Pace · Session complete");
+}
 void idle() {
+    checkLimits(GetTickCount64());
     static bool wasQuiet=false;
     bool nowQuiet=quiet();
     if(wasQuiet!=nowQuiet) {wasQuiet=nowQuiet;queueTray();}

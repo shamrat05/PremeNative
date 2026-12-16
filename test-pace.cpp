@@ -3,6 +3,9 @@
 #include "corners.cpp"
 #undef wWinMain
 
+static int requests;
+static BOOL WINAPI fakeLock(){++requests;return TRUE;}
+
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
     testing=true;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -39,7 +42,39 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
     SendDlgItemMessageW(desk::window,16,BM_CLICK,0,0);
     if(desk::page!=6)return 10;
     auto field=[](int n,int v){SetDlgItemInt(desk::window,120+n,v,FALSE);};
-    field(0,0);field(1,60);desk::command(5);
+    for(int i=0;i<5;++i) {
+        desk::command(i);
+        field(5,90+i);field(7,45+i);desk::command(5);
+        auto start=pace::stopAt-(90+i)*1000ULL;
+        if(!guard::enabled || pace::mode!=i || !pace::lockAt)return 25;
+        guard::checkLimits(start+44000,fakeLock);
+        if(requests!=i)return 26;
+        pace::restart();
+        guard::checkLimits(start+50000,fakeLock);
+        guard::checkLimits(start+51000,fakeLock);
+        if(requests!=i+1 || !guard::enabled || pace::lockAt)return 27;
+        guard::checkLimits(start+95000,fakeLock);
+        if(guard::enabled || pace::stopAt || pace::lockAt)return 28;
+    }
+    desk::command(1);
+    if(GetDlgItemInt(desk::window,124,nullptr,FALSE)!=1 ||
+       GetDlgItemInt(desk::window,125,nullptr,FALSE)!=31)return 29;
+    desk::command(4);
+    field(4,0);field(5,20);field(7,21);desk::command(5);
+    if(guard::enabled)return 30;
+    field(7,20);desk::command(5);
+    guard::checkLimits(pace::stopAt,fakeLock);
+    if(guard::enabled || requests!=6)return 31;
+    field(5,0);field(7,50);desk::command(5);
+    if(!guard::enabled || pace::stopAt || !pace::lockAt)return 32;
+    desk::command(6);
+    guard::checkLimits(GetTickCount64()+60000,fakeLock);
+    if(requests!=6 || pace::lockAt)return 33;
+    for(int j=0;j<8;++j)SetDlgItemTextW(desk::window,120+j,L"");
+    field(1,90);field(3,20);desk::command(5);
+    if(!guard::enabled || pace::stopAt || pace::lockAt || pace::cycles[4].work!=90)return 34;
+    desk::command(6);
+    field(0,0);field(1,36000);desk::command(5);
     if(guard::enabled)return 11;
     field(1,0);desk::command(5);
     if(guard::enabled)return 12;
