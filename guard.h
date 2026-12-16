@@ -189,6 +189,7 @@ void delayText(wchar_t (&s)[48]) {
     else if (delay%60) swprintf_s(s,L"%lu min %lu sec",delay/60,delay%60);
     else swprintf_s(s,L"%lu min",delay/60);
 }
+#include "pace.h"
 void saveDelay(int seconds) {
     delay=DWORD(seconds<5?5:seconds>7200?7200:seconds);
     put(L"IdleSeconds",delay);
@@ -241,6 +242,9 @@ void syncNight() {
 }
 bool announceAfterWake;
 void clear() {
+    pace::close();
+    pace::resting=false;
+    pace::restart();
     announceAfterWake=false;
     KillTimer(host,21);
     if(appearances)UnhookWinEvent(appearances);
@@ -299,22 +303,38 @@ bool startIdleTimer() {
     return false;
 }
 void showState() {
-    statusTip(enabled?L"ScreenGuard · On":L"ScreenGuard · Off");
+    if(pace::mode) {
+        wchar_t label[64]{};
+        swprintf_s(label,L"Pace · %s",enabled?pace::cycles[pace::mode].name:L"Off");
+        statusTip(label);
+    } else statusTip(enabled?L"ScreenGuard · On":L"ScreenGuard · Off");
 }
 void toggleShield(bool announce=true) {
+    pace::close();
     dismissTip();
     KillTimer(host,20);
     arrows(false);
     if(active) wake();
     enabled=!enabled && startIdleTimer();
+    pace::restart();
     put(L"GuardEnabled",enabled);
     quietUntil=GetTickCount64()+delay*1000ULL;
     announceAfterWake=announce && active;
     if (announce && !active) {
-        if(enabled) arrows(true);
+        if(enabled && !pace::mode) arrows(true);
         showState();
     }
     refresh();
+}
+void shortcut() {
+    toggleShield(false);
+    if(active){announceAfterWake=true;return;}
+    if(!enabled || !pace::open())showState();
+    else if(!pace::mode)arrows(true);
+}
+void cycleKey(int delta) {
+    pace::step(delta);
+    arrows(pace::picker && !pace::mode);
 }
 void render(HDC dc,RECT area,bool tip,ULONGLONG seconds) {
     SYSTEMTIME time{};
@@ -374,7 +394,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         HDC dc=BeginPaint(h,&ps);
         FillRect(dc,&ps.rcPaint,static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
         auto age=GetTickCount64()-fullSince;
-        if (fullSince && age<6500 && !waking && !quiet()) {
+        if (!pace::resting && fullSince && age<6500 && !waking && !quiet()) {
             POINT pt{};
             MONITORINFO mi{};
             mi.cbSize=sizeof mi;
@@ -392,8 +412,9 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
     }
     return DefWindowProcW(h,msg,w,l);
 }
-void begin(bool test=false) {
+void begin(bool test=false,bool timed=false) {
     if (active || !host) return;
+    pace::close();
     dismissTip();
     curtain=CreateWindowExW(WS_EX_LAYERED|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TOPMOST,
         L"PremeScreenGuard",L"ScreenGuard",WS_POPUP,GetSystemMetrics(SM_XVIRTUALSCREEN),
@@ -404,6 +425,8 @@ void begin(bool test=false) {
     peekExcluded=SUCCEEDED(DwmSetWindowAttribute(curtain,DWMWA_EXCLUDED_FROM_PEEK,&exclude,sizeof exclude));
     if(!GetCursorPos(&origin))origin={};
     bool hover=shellHover(WindowFromPoint(origin));
+    KillTimer(host,27);
+    pace::resting=timed;
     active=true;preview=test;waking=false;
     task::hide();
     queueTray();
@@ -432,6 +455,12 @@ void tickGuard() {
     auto now=GetTickCount64();
     if (fullSince && !waking) {
         auto age=now-fullSince;
+        if(pace::resting) {
+            const UINT duration=1000*pace::cycles[pace::mode].rest;
+            if(age>=duration)wake();
+            else if(!SetTimer(host,21,duration-UINT(age),nullptr))clear();
+            return;
+        }
         if (preview && age>=1800) {wake();return;}
         if (age>=6500) {
             if(!enterHeld)stopPrompt();
@@ -442,7 +471,7 @@ void tickGuard() {
         InvalidateRect(curtain,nullptr,FALSE);
         return;
     }
-    double t=(now-began)/(waking?850.0:1800.0);
+    double t=(now-began)/(pace::resting?350.0:waking?850.0:1800.0);
     if (t>1 || reducedMotion) t=1;
     double k=t*t*(3-2*t);
     alpha=waking?startAlpha*(1-k):k;
@@ -450,7 +479,7 @@ void tickGuard() {
     if (!SetLayeredWindowAttributes(curtain,0,opacity?opacity:1,LWA_ALPHA)) {clear();return;}
     if (t<1) return;
     if (waking) {
-        bool show=wakeLabel && !preview && enabled;
+        bool show=wakeLabel && !preview && enabled && !pace::resting;
         bool changed=announceAfterWake;
         clear();
         if(changed) showState();
@@ -460,6 +489,10 @@ void tickGuard() {
         syncNight();
         cover();
         endShellHover(false); // a pending thumbnail may have opened during the fade
+        if(pace::resting) {
+            if(!SetTimer(host,21,1000*pace::cycles[pace::mode].rest,nullptr))clear();
+            return;
+        }
         if (quiet()) {KillTimer(host,21);InvalidateRect(curtain,nullptr,FALSE);return;}
         if (tips<10) arrows(true);
         InvalidateRect(curtain,nullptr,FALSE);
@@ -470,8 +503,25 @@ void idle() {
     static bool wasQuiet=false;
     bool nowQuiet=quiet();
     if(wasQuiet!=nowQuiet) {wasQuiet=nowQuiet;queueTray();}
-    if (active) {syncNight();if(!preview)cover();return;}
-    if (!enabled || inMenu || GetTickCount64()<quietUntil) return;
+    if (active) {
+        syncNight();if(!preview)cover();
+        if(pace::resting && fullSince && !waking &&
+            GetTickCount64()-fullSince>=1000ULL*pace::cycles[pace::mode].rest)wake();
+        return;
+    }
+    if (!enabled || inMenu || pace::picker) return;
+    auto now=GetTickCount64();
+    if(pace::mode) {
+        if(now>=pace::due) {
+            begin(false,true);
+            if(!active)pace::restart();
+        } else if(!pace::warned && pace::due-now<=5000 && pace::cycles[pace::mode].work>=10) {
+            pace::warned=true;
+            if(!quiet())statusTip(pace::mode==1?L"Break soon · Look 20 feet away":L"Pace · Break in a few seconds");
+        }
+        return;
+    }
+    if(now<quietUntil)return;
     LASTINPUTINFO inputInfo{sizeof(LASTINPUTINFO),0};
     if (GetLastInputInfo(&inputInfo) && DWORD(GetTickCount()-inputInfo.dwTime)>=delay*1000) begin();
 }
@@ -503,9 +553,10 @@ void startup() {
     tips=get(L"GuardTips",0);
     delay=get(L"IdleSeconds",120);
     if (delay<5 || delay>7200) delay=120;
+    pace::load();
     hotkey=RegisterHotKey(host,59,MOD_CONTROL|MOD_NOREPEAT,VK_SPACE);
     quietUntil=GetTickCount64()+delay*1000ULL;
-    if(enabled) enabled=startIdleTimer();
+    if(enabled && !startIdleTimer()){enabled=false;KillTimer(host,27);}
     if (guide && hotkey) statusTip(L"Ctrl+Space   ·   ScreenGuard");
 }
 }

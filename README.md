@@ -4,7 +4,7 @@
 
 [![Preme Native window controls for Windows 11 by CallCraft Studio](screens/share.png)](https://callcraftstudio.com/preme-native/)
 
-**Preme Native by CallCraft Studio is a free Windows 11 window manager. Park a chat in a corner, keep a PDF on top or scroll between windows on the taskbar. ScreenGuard fades your screen to black when you step away.**
+**Preme Native by CallCraft Studio is a free Windows 11 window manager. Park a chat in a corner, keep a PDF on top or scroll between windows on the taskbar. ScreenGuard fades your screen to black when you step away. Pace brings it back automatically after a timed break.**
 
 [Download PremeNative.exe](https://github.com/shamrat05/PremeNative/releases/latest/download/PremeNative.exe)  ·  [Release notes and checksum](https://github.com/shamrat05/PremeNative/releases/latest)  ·  [CallCraft Studio](https://callcraftstudio.com/preme-native/)
 
@@ -79,11 +79,32 @@ Inside an app, scrolling stays with the app. The switch leaves mouse wheel contr
 
 No keyboard shortcut is reserved for this switch. Older touchpads that send only mouse wheel events may appear to Windows as a regular mouse.
 
+## Pace · A screen break timer for Windows 11
+
+You sit down to fix one line. Forty minutes later, you’re still looking at the same screen. **Pace** gives you a moment to look away, then brings your work back without a click. Your apps stay open.
+
+<img src="screens/pace.png" width="580" alt="Pace presets and custom minutes and seconds for each part of a break cycle">
+
+| Routine | Screen time | Black screen | How to use the break |
+| --- | --- | --- | --- |
+| 20–20–20 | 20 min | 20 sec | Look at something about 20 feet (6 metres) away. |
+| Focus | 25 min | 5 min | Take a short walk between writing sessions. |
+| Hourly | 55 min | 5 min | Get up and move between stretches of desk work. |
+| Custom | Your choice | Your choice | Set minutes and seconds separately, then choose **Start custom**. |
+
+**Start from the keyboard.** With automatic blackout off, press **Ctrl + Space**. Release the keys, then tap **↑** for the next option or **↓** for the previous one. The list wraps around. Pause for three seconds to start the highlighted routine. Press **Ctrl + Space** again to stop, including during a break. Your choice is saved for next time.
+
+<img src="screens/picker.png" width="414" alt="Pace keyboard picker with the 20–20–20 screen break selected">
+
+**Need the screen back early?** Click, tap or press a key. A fresh work interval starts after the screen returns. Choose **Idle** to go back to blacking out only after inactivity. Only one mode runs at a time. Timed breaks use elapsed time, even during calls or presentations.
+
+Studies of the exact 20–20–20 routine have found [some symptom relief with reminders](https://pubmed.ncbi.nlm.nih.gov/35963776/) and [no clear benefit in another experiment](https://pubmed.ncbi.nlm.nih.gov/36473088/). The [UK Health and Safety Executive](https://www.hse.gov.uk/msd/dse/work-routine.htm) recommends short, frequent breaks or changes of activity.
+
 ## What does ScreenGuard do?
 
 Hover over the tray icon to check how many corners are occupied, whether gestures are paused and when ScreenGuard will start.
 
-Open **ScreenGuard** and choose **Preview blackout**. The preview returns automatically. Once enabled, ScreenGuard waits for your chosen idle delay, fades the desktop to black and briefly shows the time and battery level when available. The text shifts slightly before it disappears.
+Open **ScreenGuard** and choose **5-second blackout**. The preview returns automatically. In Idle mode, ScreenGuard waits for your chosen idle delay, fades the desktop to black and briefly shows the time and battery level when available. The text shifts slightly before it disappears.
 
 Press **Ctrl + Space** to turn automatic blackout on or off. The switch in Settings shows the same state.
 
@@ -91,8 +112,8 @@ Press **Ctrl + Space** to turn automatic blackout on or off. The switch in Setti
 
 [![ScreenGuard blackout with a clock, remaining battery and a tip for adjusting the delay](screens/blackout.png)](screens/blackout.png)
 
-- The settings switch updates in place. **Ctrl + Space** switches ScreenGuard on or off with a brief confirmation. When you use the shortcut to turn it on, use the left or right arrow within three seconds to change the delay by 15 seconds.
-- While the blackout instructions are visible, press **Enter** to hide them and keep the screen dark. Turn **ScreenGuard → Show tips during blackout** back on to see them again. If another program has already reserved Enter, the prompt is omitted.
+- The settings switch updates in place. **Ctrl + Space** switches ScreenGuard on or off with a brief confirmation. When starting Idle mode, use the left or right arrow within three seconds to change the delay by 15 seconds.
+- While the blackout instructions are visible, press **Enter** to hide them and keep the screen dark. Turn **ScreenGuard → Show wake tips** back on to see them again. If another program has already reserved Enter, the prompt is omitted.
 - Click, tap or press a hardware key to return. Turn on **Wake on pointer movement** to wake with a short glide. A resting finger may send no movement. **Ctrl + Alt + 0** also clears the overlay and returns parked windows.
 - **Use Win + L for privacy.** ScreenGuard leaves your session unlocked. A wake key can reach the active application. Windows still controls sleep.
 
@@ -194,7 +215,7 @@ $run.ExitCode
 
 Exit code 0 indicates success. Use `--test` for one round or `--soak` for 250. The tests create temporary windows and exercise pinning, slot replacement, positioning and saved origin recovery. They check sustained GDI and USER growth and skip animations. Use `--benchmark` and `--benchmark-parked` for short samples without live gesture hooks.
 
-Run `./test-install.ps1` to test updates and rollback in an isolated folder. Compile the separate test sources with the compiler and library flags from build.ps1. Build test-touchpad.cpp as a console program with `-DUNICODE` in place of `-municode -mwindows`. It checks simulated movement and can exercise a connected precision touchpad’s hybrid report format. Add `-lgdiplus` for test-guard.cpp. Run it in an unlocked session to exercise the interface, repeat the ScreenGuard switch 100 times, verify status dismissal with settings open, check power requests over 100 blackout and wake cycles, save screenshots and briefly fade the display. Name the rules test `preme-rules.exe`. Run the controls test visibly with both wheel actions and middle close enabled.
+Run `./test-install.ps1` to test updates and rollback in an isolated folder. Compile the separate test sources with the compiler and library flags from build.ps1. Build test-touchpad.cpp as a console program with `-DUNICODE` in place of `-municode -mwindows`. It checks simulated movement and can exercise a connected precision touchpad’s hybrid report format. Add `-lgdiplus` for test-guard.cpp. Run it in an unlocked session to exercise the interface, repeat the ScreenGuard switch 100 times, verify status dismissal with settings open, check power requests over 100 blackout and wake cycles, save screenshots and briefly fade the display. Name the rules test `preme-rules.exe`. Run test-pace.cpp to check the picker, custom input, timer delivery and cleanup. Run the controls test visibly with both wheel actions and middle close enabled.
 
 For Windows Terminal, open a disposable window with the fixed title `PremeParkingFixture`, then pass its decimal HWND and `--terminal --throws` to the ChatGPT test executable. The optional ChatGPT test takes a restored ChatGPT window’s decimal HWND and `--throws` or `--hold`. Empty all four slots first. These tests move the pointer and send real input. Leave the mouse alone until they finish.
 

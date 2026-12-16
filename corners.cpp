@@ -972,7 +972,7 @@ void formatTray(wchar_t (&text)[128]) {
     guard::delayText(delay);
     swprintf_s(text,L"Preme Native  ·  %s\n%d of 4 corners occupied\nScreenGuard  ·  %s%s",
         paused?L"Gestures paused":legacy?L"Legacy Preme active":L"Running",count,
-        guard::preview?L"Preview":guard::active?L"Blackout":guard::enabled?delay:L"Off",
+        guard::preview?L"Preview":guard::active?L"Blackout":guard::enabled?(guard::pace::mode?guard::pace::cycles[guard::pace::mode].name:delay):L"Off",
         guard::enabled && guard::quiet()?L"  ·  Quiet hours":L"");
 }
 void syncTray() {
@@ -1406,7 +1406,7 @@ void menu(HWND target) {
     for (int i=0;i<8;++i) AppendMenuW(positions,MF_STRING,30+i,tiles[i]);
     AppendMenuW(m,MF_POPUP|(foreground.valid()?0:MF_GRAYED),reinterpret_cast<UINT_PTR>(positions),L"Position window");
     AppendMenuW(m,MF_SEPARATOR,0,nullptr);
-    AppendMenuW(m,guard::enabled?MF_CHECKED:MF_STRING,45,L"ScreenGuard");
+    AppendMenuW(m,guard::enabled?MF_CHECKED:MF_STRING,45,guard::pace::mode?L"Pace":L"ScreenGuard");
     AppendMenuW(m,MF_STRING,46,L"Black out now");
     AppendMenuW(m,task::meter?MF_CHECKED:MF_STRING,47,L"Network speed");
     AppendMenuW(m,MF_SEPARATOR,0,nullptr);
@@ -1514,6 +1514,16 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         }
         if (w==20) {guard::idle();return 0;}
         if (w==21) {guard::tickGuard();return 0;}
+        if(w==26){guard::pace::timeout();return 0;}
+        if(w==27){
+            KillTimer(host,27);
+            if(guard::enabled && guard::pace::mode && !guard::active && !guard::pace::picker) {
+                auto now=GetTickCount64();
+                if(now>=guard::pace::due)guard::idle();
+                else SetTimer(host,27,UINT(guard::pace::due-now),nullptr);
+            }
+            return 0;
+        }
         if (w==24) {guard::arrows(false);return 0;}
         if (w==25) {guard::checkEnterRelease();return 0;}
         if (w==11) {hotCorner();return 0;}
@@ -1618,12 +1628,14 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         return 0;
     case WM_HOTKEY: {
         if (benchmark) return 0;
-        if (w==59) {guard::toggleShield();return 0;}
+        if (w==59) {guard::shortcut();return 0;}
+        if(w==63 || w==64){guard::cycleKey(w==63?1:-1);return 0;}
         if (w==62) {guard::hideTips();return 0;}
         if ((w==60 || w==61) && guard::keysUntil) {
             guard::saveDelay(int(guard::delay)+(w==60?-15:15));
             guard::arrows(true);
-            if(!guard::active) {wchar_t value[48];guard::delayText(value);statusTip(value);}
+            if(guard::pace::picker)InvalidateRect(guard::pace::picker,nullptr,FALSE);
+            else if(!guard::active) {wchar_t value[48];guard::delayText(value);statusTip(value);}
             return 0;
         }
         if (!w) { if(guard::active) guard::clear();for (auto& s:slots) releaseSlot(s);return 0; }
@@ -1655,6 +1667,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         if (h==host) {
             task::stop();
             guard::clear();
+            KillTimer(host,27);
             if(desk::window) DestroyWindow(desk::window);
             dismissTip();
             if (panel) DestroyWindow(panel);
