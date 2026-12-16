@@ -678,8 +678,12 @@ void verifyPin() {
             auto label=!changed?L"Pin unavailable":pinDesired?L"Always on top":L"Unpinned";
             if (feedback && feedback==pendingPinTip) {
                 SetWindowTextW(feedback,label);
+                feedbackStart=GetTickCount64()-90;
+                SendMessageW(feedback,WM_TIMER,1,0);
+                if(feedback) {
                 SetWindowPos(feedback,HWND_TOPMOST,0,0,0,0,SWP_NOACTIVATE|SWP_NOSIZE|SWP_NOMOVE);
                 InvalidateRect(feedback,nullptr,FALSE);
+                }
             } else statusTip(label);
         }
     } else if (pendingPinTip && pendingPinTip==feedback) dismissTip();
@@ -856,7 +860,7 @@ LRESULT CALLBACK panelProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         bodyFont=CreateFontW(-scale(h,15),0,0,0,FW_MEDIUM,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
         headingFont=CreateFontW(-scale(h,24),0,0,0,FW_SEMIBOLD,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
         int controls=promptText?(chooseInstall?3:1):Count;
-        const wchar_t* choices[]={chooseInstall?L"Install":L"OK",L"Run portable",L"Cancel"};
+        const wchar_t* choices[]={chooseInstall?L"Install":L"OK",L"Run once",L"Cancel"};
         for (int i=0;i<controls;++i) {
             bool prompt=promptText!=nullptr;
             CreateWindowExW(0,L"BUTTON",prompt?choices[i]:features[i].label,WS_VISIBLE|WS_CHILD|WS_TABSTOP|BS_OWNERDRAW,
@@ -1348,7 +1352,7 @@ void paintRow(DRAWITEMSTRUCT& d) {
         RestoreDC(d.hDC,save);return;
     }
     if(menuIcons) {
-        wchar_t icon=row.checked?L'\ue73e':row.id==9?L'\ue713':row.id==8?L'\ue718':
+        wchar_t icon=row.id==9?L'\ue713':row.id==8?L'\ue718':
             row.id==45?L'\ue7f4':row.id==46?L'\ue708':row.id==5?L'\ue73f':
             row.id==6?L'\ue769':row.id==7?L'\ue7e8':row.id==47?L'\ue839':
             row.nested?L'\ue737':row.id<5?L'\ue740':0;
@@ -1357,7 +1361,9 @@ void paintRow(DRAWITEMSTRUCT& d) {
         SelectObject(d.hDC,menuFont);
     }
     // Windows paints the submenu arrow after WM_DRAWITEM.
-    r.left+=units(20);
+    r.left+=units(27);
+    if(row.id==45 || row.id==47 || row.id==6)
+        DrawTextW(d.hDC,row.checked?L"On":L"Off",-1,&r,flags|DT_RIGHT);
     int n=0;
     while (row.text[n] && row.text[n]!=L'\t') ++n;
     if (row.text[n]) DrawTextW(d.hDC,row.text+n+1,-1,&r,flags|DT_RIGHT);
@@ -1375,7 +1381,7 @@ void menu(HWND target) {
     Target pinApp=pinCandidate(target);
     bool canPin=pinApp.valid() && allowed(pinApp.hwnd,Pin);
     HMENU m = CreatePopupMenu();
-    AppendMenuW(m,MF_STRING,9,L"Preme Native settings");
+    AppendMenuW(m,MF_STRING,9,L"Preme settings");
     HMENU corners=CreatePopupMenu();
     AppendMenuW(m,MF_SEPARATOR,0,nullptr);
     for (int i=0;i<4;++i) {
@@ -1399,22 +1405,11 @@ void menu(HWND target) {
     const wchar_t* tiles[]={names[0],names[1],names[2],names[3],L"Left half",L"Right half",L"Top half",L"Bottom half"};
     for (int i=0;i<8;++i) AppendMenuW(positions,MF_STRING,30+i,tiles[i]);
     AppendMenuW(m,MF_POPUP|(foreground.valid()?0:MF_GRAYED),reinterpret_cast<UINT_PTR>(positions),L"Position window");
-    HMENU settings=CreatePopupMenu();
-    for (int i=0;i<Count;++i) AppendMenuW(settings,enabled[i]?MF_CHECKED:MF_STRING,10+i,features[i].label);
-
-    HMENU motion=CreatePopupMenu();
-    const wchar_t* speeds[]={L"Quick   ·   240 ms",L"Smooth   ·   360 ms",L"Gentle   ·   480 ms"};
-    for (int i=0;i<3;++i) AppendMenuW(m,slideMs==240+i*120?MF_CHECKED:MF_STRING,40+i,speeds[i]);
-    AppendMenuW(settings,MF_SEPARATOR,0,nullptr);
-    AppendMenuW(settings,MF_POPUP,reinterpret_cast<UINT_PTR>(motion),L"Slide speed");
-    AppendMenuW(settings,MF_STRING,43,L"Edit shortcuts and app rules…");
-    AppendMenuW(settings,MF_STRING,44,L"Reload rules");
     AppendMenuW(m,MF_SEPARATOR,0,nullptr);
-    AppendMenuW(m,guard::enabled?MF_CHECKED:MF_STRING,45,L"ScreenGuard\tCtrl+Space");
+    AppendMenuW(m,guard::enabled?MF_CHECKED:MF_STRING,45,L"ScreenGuard");
     AppendMenuW(m,MF_STRING,46,L"Black out now");
     AppendMenuW(m,task::meter?MF_CHECKED:MF_STRING,47,L"Network speed");
     AppendMenuW(m,MF_SEPARATOR,0,nullptr);
-    AppendMenuW(m,MF_POPUP,reinterpret_cast<UINT_PTR>(settings),L"Gestures and rules");
     AppendMenuW(m,paused?MF_CHECKED:MF_STRING,6,L"Pause gestures");
     AppendMenuW(m,MF_STRING,7,L"Restore all and exit");
     POINT p{};
@@ -1900,7 +1895,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int) {
     if (lstrcmpiW(source,destination)) {
         if (quiet) return setup::install(source,destination,programs,true);
         if (!benchmark && !*args) {
-            int action=prompt(L"Install or update Preme Native in your Start menu. Parked windows will return before the app restarts. You can also run it from here.",true);
+            int action=prompt(L"Install adds Preme to Start and opens it in the tray. Updates restore parked windows first.\n\nChoose Run once to skip installation.",true);
             if (action==1) return setup::install(source,destination,programs,false);
             if (action!=2) return 0;
         }

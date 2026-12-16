@@ -239,7 +239,9 @@ void syncNight() {
     }
     syncPower();
 }
+bool announceAfterWake;
 void clear() {
+    announceAfterWake=false;
     KillTimer(host,21);
     if(appearances)UnhookWinEvent(appearances);
     if(orderChanges)UnhookWinEvent(orderChanges);
@@ -296,6 +298,9 @@ bool startIdleTimer() {
     notify(L"ScreenGuard could not start. Try enabling it again.");
     return false;
 }
+void showState() {
+    statusTip(enabled?L"ScreenGuard · On":L"ScreenGuard · Off");
+}
 void toggleShield(bool announce=true) {
     dismissTip();
     KillTimer(host,20);
@@ -304,12 +309,10 @@ void toggleShield(bool announce=true) {
     enabled=!enabled && startIdleTimer();
     put(L"GuardEnabled",enabled);
     quietUntil=GetTickCount64()+delay*1000ULL;
+    announceAfterWake=announce && active;
     if (announce && !active) {
         if(enabled) arrows(true);
-        wchar_t label[64],value[48];
-        delayText(value);
-        swprintf_s(label,L"ScreenGuard · %s",enabled?value:L"Off");
-        statusTip(label);
+        showState();
     }
     refresh();
 }
@@ -448,8 +451,10 @@ void tickGuard() {
     if (t<1) return;
     if (waking) {
         bool show=wakeLabel && !preview && enabled;
+        bool changed=announceAfterWake;
         clear();
-        if (show) statusTip(L"ScreenGuard awake");
+        if(changed) showState();
+        else if (show) statusTip(L"ScreenGuard awake");
     } else {
         fullSince=now;
         syncNight();

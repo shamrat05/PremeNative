@@ -33,7 +33,7 @@ Each corner holds one window. Dropping a second window there returns the first o
 
 ## How do I keep a window on top?
 
-<img src="screens/pin.png" align="right" width="172" alt="Always on top confirmation with a blue pin">
+<img src="screens/pin.png" width="230" alt="Always on top on"> <img src="screens/unpin.png" width="230" alt="Always on top off">
 
 Hold still on an empty part of the title bar for about half a second. Some apps draw their own title bars and take closer to a second to recognize the hold. A small label confirms when Windows has applied the change. On a busy window you may see **Pinning…** briefly before **Always on top**. Hold again to unpin. A drag cancels the hold.
 
@@ -46,7 +46,7 @@ Pin a second window and Preme releases the first one. This applies to pins made 
 | Place two windows side by side | Drag Maximize left or right. A diagonal drag selects a quarter. |
 | Close a window | Middle-click its title bar. Double Escape is optional. |
 | Minimize or maximize | Enable both scroll directions, then use a title bar or running app icon. |
-| Change volume | Under **Windows**, turn on volume control. Scroll over empty taskbar space or the notification area near the clock. Precision wheels accumulate small movements into steps. |
+| Change volume | Under **Taskbar**, turn on **Scroll to adjust volume**. Scroll over empty taskbar space or the notification area near the clock. Precision wheels accumulate small movements into steps. |
 | Find window actions | Right-click Close or the Preme Native tray icon. |
 
 ## How do I restore a minimized window from the taskbar?
@@ -67,9 +67,9 @@ With four minimized windows, scroll up once per step. Preme restores the first t
 
 <img src="screens/taskbar.png" width="340" alt="Taskbar settings for two-finger scrolling, volume and network speed">
 
-**Watching a download?** Turn on **Show network speed in MB/s** under **Taskbar**. The arrows show received and sent megabytes per second across active physical adapters. The meter looks for spare space on the primary taskbar and hides during ScreenGuard. Move your pointer to the bottom edge of a display to reveal its auto-hidden taskbar. Preme checks which taskbar Windows registered on that display and leaves your auto-hide settings alone. Windows needs to show a taskbar on that display for this to work. If a window such as ChatGPT covers the exact monitor rectangle, Preme leaves one pixel at the bottom for Explorer when you reach the edge. This also works behind a smaller pinned window without switching focus. Disable **Reveal auto-hidden taskbar at bottom edge** to opt out.
+**Watching a download?** Turn on **Show network speed** under **Taskbar**. The arrows show received and sent megabytes per second across active physical adapters. The meter looks for spare space on the primary taskbar and hides during ScreenGuard. Move your pointer to the bottom edge of a display to reveal its auto-hidden taskbar. Preme checks which taskbar Windows registered on that display and leaves your auto-hide settings alone. Windows needs to show a taskbar on that display for this to work. If a window such as ChatGPT covers the exact monitor rectangle, Preme leaves one pixel at the bottom for Explorer when you reach the edge. This also works behind a smaller pinned window without switching focus. Disable **Reveal taskbar at the bottom edge** to opt out.
 
-**Make the meter fit.** Open **Taskbar → Adjust**. Choose **Left edge** for the first free spot, or **Beside tray** to sit next to the notification icons. If Widgets occupies the left edge, the meter sits just after it. Use − or + for size, drag the marker, or use the arrows for small moves. Preme saves the settings and looks for a nearby gap if an icon is in the way. Speeds below 1 MB/s show extra decimals. For example, 0.0024 MB/s means 2,400 bytes per second.
+**Make the meter fit.** Open **Network speed**. Choose **Left edge** for the first free spot, or **Beside tray** to sit next to the notification icons. If Widgets occupies the left edge, the meter sits just after it. Use − or + for size, drag the marker, or use the arrows for small moves. Preme saves the settings and looks for a nearby gap if an icon is in the way. Speeds below 1 MB/s show extra decimals. For example, 0.0024 MB/s means 2,400 bytes per second.
 
 <img src="screens/meter.png" width="340" alt="Network meter size controls and draggable taskbar position marker">
 
@@ -85,20 +85,24 @@ Hover over the tray icon to check how many corners are occupied, whether gesture
 
 Open **ScreenGuard** and choose **Preview blackout**. The preview returns automatically. Once enabled, ScreenGuard waits for your chosen idle delay, fades the desktop to black and briefly shows the time and battery level when available. The text shifts slightly before it disappears.
 
+Press **Ctrl + Space** to turn automatic blackout on or off. The switch in Settings shows the same state.
+
+<img src="screens/shield.png" width="230" alt="ScreenGuard on"> <img src="screens/off.png" width="230" alt="ScreenGuard off">
+
 [![ScreenGuard blackout with a clock, remaining battery and a tip for adjusting the delay](screens/blackout.png)](screens/blackout.png)
 
 - The settings switch updates in place. **Ctrl + Space** switches ScreenGuard on or off with a brief confirmation. When you use the shortcut to turn it on, use the left or right arrow within three seconds to change the delay by 15 seconds.
 - While the blackout instructions are visible, press **Enter** to hide them and keep the screen dark. Turn **ScreenGuard → Show tips during blackout** back on to see them again. If another program has already reserved Enter, the prompt is omitted.
-- Click, tap or press a hardware key to return. Turn on **Wake on touchpad or mouse movement** to wake with a short glide. A resting finger may send no movement. **Ctrl + Alt + 0** also clears the overlay and returns parked windows.
+- Click, tap or press a hardware key to return. Turn on **Wake on pointer movement** to wake with a short glide. A resting finger may send no movement. **Ctrl + Alt + 0** also clears the overlay and returns parked windows.
 - **Use Win + L for privacy.** ScreenGuard leaves your session unlocked. A wake key can reach the active application. Windows still controls sleep.
 
 ### Keep the room dark at night
 
-<img src="screens/night.png" width="320" align="right" alt="Movement wake, quiet hours and the switch to keep the PC awake on AC and battery">
+<img src="screens/night.png" width="320" align="right" alt="Quiet hours and the switch to keep the PC awake on AC and battery">
 
-Open **ScreenGuard → Wake and quiet hours**. Turn on **Quiet hours** and click the start and end times to change them. Equal times cover the whole day. ScreenGuard must be enabled for automatic blackout.
+Open **Quiet hours**. Turn on **Quiet hours** and click the start and end times to change them. Equal times cover the whole day. ScreenGuard must be enabled for automatic blackout.
 
-Quiet hours hide the clock and tips during blackout. To keep a late screen saver behind the black screen, also turn on **Keep display black during quiet hours**. For example, set Start to 22:00 and End to 11:00. The extra protection starts once the screen is fully black. It ends when you wake ScreenGuard or the scheduled hours end, even during one long blackout.
+Quiet hours hide the clock and tips during blackout. To keep a late screen saver behind the black screen, also turn on **Cover ASUS OLED animations**. For example, set Start to 22:00 and End to 11:00. The extra protection starts once the screen is fully black. It ends when you wake ScreenGuard or the scheduled hours end, even during one long blackout.
 
 This option keeps the display and PC awake while active, which uses more battery. It leaves ASUS OLED Care enabled. It can cover normal desktop windows, but a protected system surface or an exclusive display mode may still appear. Preview does not request power. ScreenGuard dismisses taskbar previews, including grouped windows, and hides the pointer during blackout. A popup may briefly appear before Windows moves it behind ScreenGuard. Windows controls the lock screen and security prompts.
 
@@ -108,7 +112,7 @@ On supported ASUS laptops, use **Open MyASUS → Device Settings → ASUS OLED C
 
 ### Can I leave a download running while the screen is black?
 
-Open **ScreenGuard → Wake and quiet hours** and turn on **Keep PC awake on AC and battery**. It starts off to save battery. During a manual or idle blackout, Preme asks Windows to keep the computer running. The display can still power down unless the extra quiet-hours protection is active. The request ends when you wake the screen or turn the switch off. The short preview leaves sleep settings alone.
+Open **Quiet hours** and turn on **Keep apps running during blackout**. It starts off to save battery. During a manual or idle blackout, Preme asks Windows to keep the computer running. The display can still power down unless the extra quiet-hours protection is active. The request ends when you wake the screen or turn the switch off. The short preview leaves sleep settings alone.
 
 The switch uses more battery. Closing the lid or choosing Sleep still follows your Windows settings. [Modern Standby can limit this request on battery](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-powersetrequest). An app can also pause its own work when covered.
 
@@ -118,8 +122,8 @@ The switch uses more battery. Closing the lid or choosing Sleep still follows yo
 
 1. Exit legacy Preme and standalone ScreenGuard instances. Disable their old startup entries. Preme Native can update its own running copy.
 2. Download the EXE from [Releases](https://github.com/shamrat05/PremeNative/releases). The build is unsigned. Compare its SHA-256 with the release notes before opening it.
-3. Choose **Run portable** or **Install**. Installation starts the app and checks its tray icon.
-4. Click the tray icon, then **General**. Choose **Start at sign-in** and click **Slide speed** to cycle through Quick, Smooth and Gentle. Windows’ reduced motion preference takes priority.
+3. Choose **Run once** or **Install**. Installation starts the app and checks its tray icon.
+4. Click the tray icon, then **General**. Choose **Start Preme at sign-in** and click **Parking animation** to cycle through Quick, Smooth and Gentle. Windows’ reduced motion preference takes priority.
 
 ### Update an installed copy
 
@@ -127,15 +131,15 @@ Download the latest EXE to Downloads and choose **Install**. Preme Native backs 
 
 For unattended updates use `PremeNative.exe --install`. Wait for the installer process itself to exit. Exit code 0 indicates success. If setup fails, check `%LOCALAPPDATA%\PremeNative\diagnostic.log` for the step and error code. One previous 128 KiB log is retained. Logs omit window titles, commands and input.
 
-**After a restart.** Start at sign-in uses a Windows logon task for your account with normal permissions. It works on battery and AC. If Task Scheduler is unavailable, Preme can use the Startup folder. If you already have a Startup folder shortcut, turn the switch off and on once to use the logon task. With network speed enabled, Preme waits for Explorer to make space. An auto-hidden taskbar shows the meter when you bring the bar into view.
+**After a restart.** Start Preme at sign-in uses a Windows logon task for your account with normal permissions. It works on battery and AC. If Task Scheduler is unavailable, Preme can use the Startup folder. If you already have a Startup folder shortcut, turn the switch off and on once to use the logon task. With network speed enabled, Preme waits for Explorer to make space. An auto-hidden taskbar shows the meter when you bring the bar into view.
 
-For portable use, exit the previous copy and choose **Run portable**. To remove the app, turn off sign-in startup before exiting and deleting the EXE.
+For portable use, exit the previous copy and choose **Run once**. To remove the app, turn off sign-in startup before exiting and deleting the EXE.
 
 <br clear="right">
 
 ## Make your own shortcuts
 
-Open **General → Edit shortcuts and app rules**. Save the file, then choose **Reload saved rules**. Only enable shortcuts you want to reserve across Windows.
+Open **General → Edit shortcuts and app rules**. Save the file, then choose **Apply saved rules**. Only enable shortcuts you want to reserve across Windows.
 
 ```ini
 [Keys]

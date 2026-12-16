@@ -12,15 +12,24 @@ double position(const SwitchMotion& state,ULONGLONG now) {
 }
 HBRUSH background;
 bool automatic;
-const wchar_t* sections[]={L"Windows",L"ScreenGuard",L"General",L"Taskbar"};
-const wchar_t* gestures[]={L"Park in a corner",L"Hold to keep one window on top",L"Middle-click to close",L"Drag the Maximize button to arrange",L"Scroll down to restore or minimize",L"Scroll up to restore or maximize",L"Volume on taskbar gaps and the notification area",L"Right-click Close for actions",L"Move pointer to the taskbar menu",L"Double Escape to close"};
+constexpr int nav[]={0,1,2,4,5,3};
+const wchar_t* sections[]={L"Windows",L"ScreenGuard",L"General",L"Quiet hours",L"Taskbar",L"Network speed"};
+const wchar_t* gestures[]={L"Park windows in corners",L"Always on top",L"Middle-click to close",L"Arrange windows",nullptr,nullptr,nullptr,L"Right-click Close for options",L"Move pointer to the taskbar menu",L"Press Esc twice to close"};
 const wchar_t* settingsRows[][8]={
     {},
-    {L"ScreenGuard",L"Idle delay",L"Preview blackout",L"Black out now",L"Show tips during blackout",L"Confirm when I return",L"Show shortcut at sign-in",L"Wake and quiet hours"},
-    {L"Start at sign-in",L"Slide speed",L"Edit shortcuts and app rules",L"Reload saved rules",L"Return all windows",L"Pause gestures"},
-    {L"Wake on touchpad or mouse movement",L"Quiet hours",L"Start",L"End",L"Keep PC awake on AC and battery",L"Keep display black during quiet hours",L"Open MyASUS",L"Back to ScreenGuard"},
-    {L"Show network speed in MB/s",L"Reveal auto-hidden taskbar at bottom edge",L"Volume over gaps and notification icons",L"Two-finger scrolling",L"Scroll up to restore or maximize",L"Scroll down to restore or minimize"},
-    {L"Meter size",L"Position from left",L"Reset size and position",L"Back to Taskbar"}
+    {L"ScreenGuard",L"Black out after",L"5-second blackout",L"Black out now",L"Show wake tips",L"Show a message when I return",L"Show shortcut at sign-in",L"Wake on pointer movement"},
+    {L"Start Preme at sign-in",L"Parking animation",L"Edit shortcuts and app rules",L"Apply saved rules",L"Restore all parked windows",L"Pause gestures"},
+    {nullptr,L"Quiet hours",L"Start time",L"End time",L"Keep apps running during blackout",L"Cover ASUS OLED animations",L"MyASUS"},
+    {L"Show network speed",L"Reveal taskbar at the bottom edge",L"Scroll to adjust volume",L"Two-finger scrolling",L"Scroll up to restore or maximize",L"Scroll down to restore or minimize"},
+    {L"Text size",L"Position",L"Reset size and position",L"Show network speed"}
+};
+const wchar_t* notes[][10]={
+    {L"Drag Minimize to a corner. Hover there to bring it back.",L"Hold the title bar to pin or unpin one window.",L"Click the title bar with the middle mouse button.",L"Drag Maximize to choose a side or corner."},
+    {L"Fade to black when you step away.",L"Click the time to add 5 seconds.",nullptr,nullptr,nullptr,nullptr,nullptr,L"Move the mouse or slide a finger on the touchpad."},
+    {nullptr,L"Click to change speed.",nullptr,nullptr,nullptr,L"Temporarily stop window and taskbar gestures."},
+    {nullptr,L"Hide the clock and tips while the screen is black.",nullptr,nullptr,L"Applies all day, even on battery. Uses more power.",L"Keep the display on under ScreenGuard at night."},
+    {L"Change size and position in Network speed.",nullptr,L"Scroll over empty space or notification icons.",L"Use a touchpad for volume and window gestures."},
+    {}
 };
 bool startupLink(bool write=false) {
     wchar_t folder[MAX_PATH]{},file[MAX_PATH]{},exe[MAX_PATH]{},dest[MAX_PATH]{};
@@ -138,7 +147,21 @@ void toggleStartup() {
     if (after==automatic) statusTip(L"Check sign-in settings");
     automatic=after;
 }
-int px(int n){return scale(window,n);}
+int layoutDpi;
+int px(int n){return MulDiv(n,layoutDpi,96);}
+HWND hover;
+LRESULT CALLBACK buttonProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
+    auto original=reinterpret_cast<WNDPROC>(GetWindowLongPtrW(h,GWLP_USERDATA));
+    if(msg==WM_MOUSEMOVE && hover!=h) {
+        TRACKMOUSEEVENT track{sizeof track,TME_LEAVE,h,0};
+        if(TrackMouseEvent(&track)){hover=h;InvalidateRect(h,nullptr,FALSE);}
+    }
+    if((msg==WM_MOUSELEAVE || msg==WM_NCDESTROY) && hover==h) {
+        hover=nullptr;
+        if(msg==WM_MOUSELEAVE)InvalidateRect(h,nullptr,FALSE);
+    }
+    return CallWindowProcW(original,h,msg,w,l);
+}
 void text(HDC dc,HFONT font,COLORREF color,RECT r,const wchar_t* value,UINT align=DT_LEFT) {
     SelectObject(dc,font);
     SetBkMode(dc,TRANSPARENT);
@@ -160,39 +183,35 @@ void build() {
     if(shown)SendMessageW(window,WM_SETREDRAW,FALSE,0);
     for (int i=0;i<12;++i) if (HWND old=GetDlgItem(window,100+i)) DestroyWindow(old);
     auto button=[](int id,const wchar_t* label,int x,int y,int width,int height) {
-        CreateWindowExW(0,L"BUTTON",label,WS_VISIBLE|WS_CHILD|WS_TABSTOP|BS_OWNERDRAW,px(x),px(y),px(width),px(height),
+        HWND h=CreateWindowExW(0,L"BUTTON",label,WS_VISIBLE|WS_CHILD|WS_TABSTOP|BS_OWNERDRAW,px(x),px(y),px(width),px(height),
             window,reinterpret_cast<HMENU>(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);
+        if(h) {
+            auto old=SetWindowLongPtrW(h,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(buttonProc));
+            SetWindowLongPtrW(h,GWLP_USERDATA,old);
+        }
     };
-    constexpr int order[]={0,3,1,2};
-    for(int col=0;col<4;++col) {
-        int i=order[col];
-        if(!GetDlgItem(window,10+i))button(10+i,sections[i],24+col*124,78,121,38);
+    constexpr int order[]={0,3,4,1,5,2};
+    for(int row=0;row<6;++row) {
+        int i=order[row];
+        if(!GetDlgItem(window,10+i))button(10+i,sections[nav[i]],16,100+row*49,181,44);
     }
     if(page==5) {
-        button(106,L"Left edge",24,487,244,39);
-        button(107,L"Beside tray",274,487,244,39);
+        button(106,L"Left edge",232,487,266,42);
+        button(107,L"Beside tray",506,487,266,42);
     }
     int row=0;
-    for(int i=0;i<(page==0?10:(page==1 || page==3)?8:page==5?4:6);++i) {
-        if(page==0 && i>=4 && i<=6)continue;
-        int y=196+(page==1 || page==3?42:47)*row++;
-        if((page==4 && i>=3) || (page==2 && i>=2))y+=32;
-        if(page==4 && !i) {
-            button(100,settingsRows[page][i],24,y,394,43);
-            button(110,L"Adjust",422,y,96,43);
-            continue;
-        }
-        if(page==5 && i<2) {
-            button(100+i,settingsRows[page][i],24,y,394,43);
-            button(108+2*i,i?L"←":L"−",422,y,46,43);
-            button(109+2*i,i?L"→":L"+",472,y,46,43);
-            continue;
-        }
-        bool delay=page==1 && i==1;
-        button(100+i,page?settingsRows[page][i]:gestures[i],24,y,delay?394:494,(page==1 || page==3)?38:43);
-        if(delay) {
-            button(110,L"−",422,y,46,38);
-            button(111,L"+",472,y,46,38);
+    for(int n=0;n<(page==0?10:page==1?8:page==3?7:page==5?4:6);++n) {
+        if((page==0 && !gestures[n]) || (page==3 && !n))continue;
+        constexpr int network[]={3,0,1,2},shield[]={0,1,7,4,5,6,2,3};
+        int i=page==5?network[n]:page==1?shield[n]:n;
+        int step=page==1?55:page==0?61:68;
+        int y=100+step*row++;
+        bool delay=page==1 && i==1, adjust=page==5 && i<2;
+        button(100+i,page?settingsRows[page][i]:gestures[i],232,y,delay||adjust?432:540,step-4);
+        if(delay || adjust) {
+            int id=delay?110:108+2*i;
+            button(id,delay?L"−15":adjust && i?L"←":L"−",668,y,50,step-4);
+            button(id+1,delay?L"+15":adjust && i?L"→":L"+",722,y,50,step-4);
         }
     }
     if(shown)SendMessageW(window,WM_SETREDRAW,TRUE,0);
@@ -210,11 +229,21 @@ void draw(DRAWITEMSTRUCT& d) {
     wchar_t label[96]{},hint[64]{};
     GetWindowTextW(d.hwndItem,label,96);
     int i=int(d.CtlID)-100;
-    bool tab=i<0,selected=tab && int(d.CtlID)==10+(page==3?1:page>=4?3:page);
+    bool tab=i<0,selected=tab && nav[d.CtlID-10]==page;
     if(page==5 && ((i==6 && task::anchor==0) || (i==7 && task::anchor==100)))selected=true;
     bool down=d.itemState&ODS_SELECTED;
-    box(dc,r,down?RGB(55,62,95):selected?blue:tab?RGB(25,28,39):card,12);
-    if (tab || i>=10 || (page==5 && i>=6)) text(dc,bold,selected?RGB(255,255,255):!tab?accent:muted,r,label,DT_CENTER);
+    if((d.itemState&ODS_FOCUS) && !(d.itemState&ODS_NOFOCUSRECT)){
+        box(dc,r,accent,16);
+        InflateRect(&r,-px(2),-px(2));
+    }
+    box(dc,r,down?RGB(55,62,95):selected?RGB(44,53,103):hover==d.hwndItem?RGB(40,44,61):tab?base:card,16);
+    r=d.rcItem;
+    if(tab) {
+        wchar_t glyph[]={L"\ue737\ue7f4\ue713\ue708\ue7f8\ue839"[nav[d.CtlID-10]],0};
+        text(dc,symbol,selected?accent:muted,{px(9),0,px(41),r.bottom},glyph,DT_CENTER);
+        r.left=px(47);
+        text(dc,bold,selected||hover==d.hwndItem?ink:muted,r,label);
+    } else if (i>=10 || (page==5 && i>=6)) text(dc,bold,selected?RGB(255,255,255):!tab?accent:muted,r,label,DT_CENTER);
     else {
         bool on=false,slider=true;
         if (!page) on=enabled[i];
@@ -223,17 +252,19 @@ void draw(DRAWITEMSTRUCT& d) {
             else if (i==4) on=guard::tips<10;
             else if (i==5) on=guard::wakeLabel;
             else if (i==6) on=guard::guide;
+            else if(i==7)on=guard::motion;
             else {
                 slider=false;
                 if (i==1) {wchar_t v[48];guard::delayText(v);lstrcpyW(hint,v);}
-                else lstrcpyW(hint,i==2?L"Returns in 5 sec":i==7?L"›":L"Tap or click to return");
+                else lstrcpyW(hint,i==2?L"Preview":L"Start");
             }
         } else if(page==5) {
-            slider=false;
+            slider=i==3;
+            on=task::meter;
             if(i==1 && (task::anchor==0 || task::anchor==100))
                 lstrcpyW(hint,task::anchor?L"Beside tray":L"Left edge");
             else if(i<2)swprintf_s(hint,L"%d%%",i?task::anchor:task::scale);
-            else lstrcpyW(hint,i==2?L"↺":L"‹");
+            else lstrcpyW(hint,i==2?L"Reset":L"‹");
         } else if(page==4) {
             bool values[]={task::meter,task::edge,enabled[Volume],pad::enabled,enabled[WheelMax],enabled[WheelMin]};
             on=values[i];
@@ -245,24 +276,29 @@ void draw(DRAWITEMSTRUCT& d) {
             else {
                 slider=false;
                 if(i==2 || i==3) swprintf_s(hint,L"%02lu:00",i==2?guard::fromHour:guard::toHour);
-                else lstrcpyW(hint,i==6?L"Pixel Refresh  ↗":L"‹");
+                else lstrcpyW(hint,i==6?L"Open":L"‹");
             }
         } else {
             if (!i) on=automatic;
             else if (i==5) on=paused;
             else {
                 slider=false;
-                lstrcpyW(hint,i==1?(slideMs==240?L"Quick   ·   240 ms":slideMs==360?L"Smooth   ·   360 ms":L"Gentle   ·   480 ms"):
+                lstrcpyW(hint,i==1?(slideMs==240?L"Quick":slideMs==360?L"Smooth":L"Gentle"):
                     i==4?L"Ctrl + Alt + 0":L"›");
             }
         }
         static const wchar_t* icons[]={L"\ue740\ue718\ue8bb\ue7f4\ue74b\ue74a\ue767\ue712\ue7c9\ue765",
-            L"\ue7f4\ue823\ue768\ue708\ue946\ue73e\ue753\ue708",
-            L"\ue7e8\ue916\ue70f\ue72c\ue73f\ue769\ue7c9",L"\ue7c9\ue708\ue823\ue823\ue945\ue7f4\ue8a7\ue72b",L"\ue839\ue70e\ue767\ue7c9\ue74a\ue74b",L"\ue740\ue7c9\ue72c\ue72b"};
+            L"\ue7f4\ue823\ue768\ue708\ue946\ue73e\ue765\ue7c9",
+            L"\ue7e8\ue916\ue70f\ue72c\ue73f\ue769\ue7c9",L"\ue7c9\ue708\ue823\ue823\ue945\ue7f4\ue8a7\ue72b",L"\ue839\ue70e\ue767\ue7c9\ue74a\ue74b",L"\ue740\ue7c9\ue72c\ue839"};
         wchar_t glyph[]={icons[page][i],0};
         text(dc,symbol,accent,{px(11),0,px(37),r.bottom},glyph,DT_CENTER);
         r.left+=px(46);r.right-=px(15);
-        text(dc,normal,ink,r,label);
+        if(auto note=notes[page][i]) {
+            RECT top=r;top.bottom=r.bottom/2+px(1);top.top=top.bottom-px(21);
+            text(dc,bold,ink,top,label);
+            top.top=top.bottom;top.bottom+=px(19);
+            text(dc,small,muted,top,note);
+        } else text(dc,bold,ink,r,label);
         if (!slider) text(dc,normal,accent,r,hint,DT_RIGHT);
         else {
             auto& state=states[i];
@@ -281,7 +317,6 @@ void draw(DRAWITEMSTRUCT& d) {
             Ellipse(dc,x,y+px(3),x+px(14),y+px(17));
         }
     }
-    if ((d.itemState&ODS_FOCUS) && !(d.itemState&ODS_NOFOCUSRECT)) {RECT focus=d.rcItem;InflateRect(&focus,-3,-3);DrawFocusRect(dc,&focus);}
     if(image)BitBlt(d.hDC,0,0,d.rcItem.right,d.rcItem.bottom,dc,0,0,SRCCOPY);
     RestoreDC(dc,saved);
     if(buffer)DeleteDC(buffer);
@@ -295,9 +330,9 @@ void updateMeter() {
     RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
 }
 void command(int i) {
-    if (i<0) {page=i==-87?4:i+90;build();return;}
+    if (i<0) {page=nav[i+90];build();return;}
     if(page==5) {
-        if(i==3){page=4;build();return;}
+        if(i==3){guard::put(L"TrafficMeter",task::meter=!task::meter);task::setup();guard::refresh();return;}
         if(i==6)task::anchor=0;
         if(i==7)task::anchor=100;
         if(i==2){task::scale=100;task::anchor=12;}
@@ -309,7 +344,7 @@ void command(int i) {
         updateMeter();return;
     }
     if(page==4) {
-        if(i==10){page=5;build();return;}
+
         switch(i) {
             case 0:guard::put(L"TrafficMeter",task::meter=!task::meter);task::setup();break;
             case 1:guard::put(L"TaskbarEdge",task::edge=!task::edge);break;
@@ -327,10 +362,9 @@ void command(int i) {
         case 4:guard::put(L"GuardTips",guard::tips=guard::tips<10?10:0);break;
         case 5:guard::put(L"GuardWake",guard::wakeLabel=!guard::wakeLabel);break;
         case 6:guard::put(L"GuardGuide",guard::guide=!guard::guide);break;
-        case 7:page=3;build();return;
+        case 7:guard::put(L"GuardMotion",guard::motion=!guard::motion);break;
         case 10:case 11:guard::saveDelay(int(guard::delay)+(i==10?-15:15));break;
     } else if(page==3) switch(i) {
-        case 0:guard::put(L"GuardMotion",guard::motion=!guard::motion);break;
         case 1:guard::put(L"GuardNight",guard::night=!guard::night);break;
         case 2:guard::put(L"NightStart",guard::fromHour=(guard::fromHour+1)%24);break;
         case 3:guard::put(L"NightEnd",guard::toHour=(guard::toHour+1)%24);break;
@@ -357,7 +391,6 @@ void command(int i) {
             if(!opened) statusTip(L"MyASUS unavailable");
             break;
         }
-        case 7:page=1;build();return;
     } else switch(i) {
         case 0:toggleStartup();break;
         case 1:slideMs=slideMs>=480?240:slideMs+120;guard::put(L"SlideMs",slideMs);break;
@@ -369,6 +402,12 @@ void command(int i) {
 LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
     if (msg==WM_CREATE) {
         window=h;
+        MONITORINFO mi{};mi.cbSize=sizeof mi;
+        layoutDpi=int(GetDpiForWindow(h));
+        if(GetMonitorInfoW(MonitorFromWindow(h,MONITOR_DEFAULTTONEAREST),&mi)){
+            int fit=MulDiv(mi.rcWork.bottom-mi.rcWork.top-scale(h,50),96,580);
+            if(fit>0 && fit<layoutDpi)layoutDpi=fit;
+        }
         automatic=shortcut();
         auto font=[](int n,int weight) {return CreateFontW(-px(n),0,0,0,weight,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");};
         normal=font(15,FW_NORMAL);bold=font(15,FW_SEMIBOLD);large=font(26,FW_SEMIBOLD);small=font(13,FW_MEDIUM);
@@ -381,9 +420,9 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
     if(msg==WM_TIMER && w==87){KillTimer(h,87);task::setup();return 0;}
     if(page==5 && (msg==WM_LBUTTONDOWN || (msg==WM_MOUSEMOVE && GetCapture()==h))) {
         int x=short(LOWORD(l)),y=short(HIWORD(l));
-        if(msg==WM_LBUTTONDOWN && y>=px(426) && y<=px(481))SetCapture(h);
+        if(msg==WM_LBUTTONDOWN && x>=px(232) && x<=px(772) && y>=px(426) && y<=px(481))SetCapture(h);
         if(GetCapture()==h) {
-            int pos=MulDiv(x-px(48),100,px(446));
+            int pos=MulDiv(x-px(258),100,px(488));
             task::anchor=pos<0?0:pos>100?100:pos;
             if(msg==WM_LBUTTONDOWN || !(w&MK_LBUTTON))updateMeter();
             else RedrawWindow(h,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
@@ -417,33 +456,31 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
             box(dc,{px(x),px(u),px(x+9),px(u+3)},ink,2);
             box(dc,{px(v),px(y),px(v+3),px(y+9)},ink,2);
         }
-        text(dc,large,ink,{px(73),px(16),px(330),px(63)},L"Preme Native");
-        text(dc,small,accent,{px(330),px(16),px(516),px(63)},L"CallCraft Studio",DT_RIGHT);
-        const wchar_t* help[]={L"Hold a title bar or the Preme icon to pin or unpin.",
-            L"Fade to black after a pause. Tap, click or press a key to return.",
-            L"Choose how Preme starts and how your windows move.",
-            L"Quiet hours hide the clock and tips during blackout.",
-            L"See download and upload rates in a free taskbar gap.",
-            L"Choose a size and drag the marker along the taskbar."};
-        text(dc,normal,muted,{px(26),px(126),px(524),px(165)},help[page]);
-        if(page==1) text(dc,small,accent,{px(26),px(156),px(518),px(185)},guard::hotkey?L"Ctrl + Space   ·   Toggle ScreenGuard":L"Ctrl + Space is unavailable. Use the switch below.");
-        if(page==3) text(dc,small,accent,{px(26),px(156),px(518),px(185)},L"Keep ASUS animations behind the black screen at night.");
-        if(page==2 || page==4) {
-            text(dc,small,accent,{px(26),px(156),px(518),px(185)},page==4?L"TASKBAR":L"STARTUP AND MOTION");
-            int y=page==4?335:288;
-            text(dc,small,accent,{px(26),px(y),px(518),px(y+29)},page==4?L"WINDOW SCROLLING":L"RULES AND WINDOW CONTROLS");
-        }
+        text(dc,bold,ink,{px(72),px(16),px(210),px(42)},L"Preme Native");
+        text(dc,small,muted,{px(72),px(39),px(210),px(58)},L"CallCraft Studio");
+        box(dc,{px(211),px(24),px(213),px(556)},card,1);
+        text(dc,large,ink,{px(232),px(19),px(774),px(57)},sections[page]);
+        const wchar_t* help[]={L"Choose how the title bar and window buttons work.",
+            L"Tap, click or press a key to return. Your apps stay open.",
+            L"Manage startup, motion and shortcuts.",
+            L"Choose when ScreenGuard stays completely black.",
+            L"Scroll over an app icon or a title bar to change window size.",
+            L"See download and upload speeds in megabytes per second."};
+        text(dc,normal,muted,{px(232),px(56),px(777),px(83)},help[page]);
         if(page==5) {
-            text(dc,small,accent,{px(26),px(156),px(518),px(185)},L"NETWORK SPEED");
-            text(dc,small,accent,{px(26),px(392),px(518),px(424)},L"PREFERRED POSITION");
-            box(dc,{px(24),px(426),px(518),px(481)},card,12);
-            box(dc,{px(47),px(452),px(495),px(455)},RGB(88,97,131),3);
-            int x=48+MulDiv(446,task::anchor,100),half=task::scale/6;
-            box(dc,{px(x-half),px(454-half),px(x+half),px(454+half)},blue,8);
-            text(dc,bold,ink,{px(x-24),px(434),px(x+24),px(474)},L"↓↑",DT_CENTER);
+            text(dc,normal,muted,{px(232),px(382),px(772),px(420)},L"Drag to position the meter between taskbar icons.");
+            box(dc,{px(232),px(426),px(772),px(481)},card,16);
+            box(dc,{px(257),px(452),px(747),px(455)},RGB(88,97,131),3);
+            int x=258+MulDiv(488,task::anchor,100);
+            box(dc,{px(257),px(452),px(x),px(455)},accent,3);
+            box(dc,{px(x-10),px(444),px(x+10),px(464)},accent,20);
         }
-        if(page==0)text(dc,small,accent,{px(26),px(156),px(518),px(185)},L"TITLE BAR AND SHORTCUTS");
-        text(dc,small,muted,{px(26),px(538),px(520),px(570)},page==5?L"If icons are in the way, Preme looks for a nearby gap.":page==4?L"Groups open in pairs. Scroll up again to maximize each, down to reverse.":page==0?L"Drag Minimize to a corner to park. Hover there to bring the window back.":page==3?L"Keeping the display awake uses more battery.":page==1?L"Your apps stay open. Use Win + L to lock Windows.":L"Ctrl + Alt + 1 / 2 / 3 / 4    Park or return       Ctrl + Alt + 0    Return all");
+        const wchar_t* footer[]={L"Ctrl + Alt + 1–4 parks a window. Ctrl + Alt + 0 restores all.",
+            guard::hotkey?L"Ctrl + Space turns ScreenGuard on or off. Win + L locks your PC.":L"Ctrl + Space is unavailable. Use the switch above.",
+            L"",L"Click a time to advance it by one hour.",
+            L"Grouped windows open in pairs. Scroll down to reverse.",
+            L"If the space is taken, Preme uses the nearest gap."};
+        text(dc,small,muted,{px(233),px(541),px(780),px(575)},footer[page]);
         RestoreDC(dc,saved);
         if(msg==WM_PAINT) EndPaint(h,&ps);
         return 0;
@@ -452,14 +489,14 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         RECT target=*reinterpret_cast<RECT*>(l);
         SetWindowPos(h,nullptr,target.left,target.top,target.right-target.left,target.bottom-target.top,
             SWP_NOZORDER|SWP_NOACTIVATE);
-        for (int i=0;i<4;++i) DestroyWindow(GetDlgItem(h,10+i));
+        for (int i=0;i<6;++i) DestroyWindow(GetDlgItem(h,10+i));
         DeleteObject(normal);DeleteObject(bold);DeleteObject(large);DeleteObject(small);DeleteObject(symbol);DeleteObject(background);
         return proc(h,WM_CREATE,0,0);
     }
     if (msg==WM_COMMAND) {
         if (!l && w==IDCANCEL) DestroyWindow(h);
         int id=LOWORD(w);
-        if (l && HIWORD(w)==BN_CLICKED && ((id>=10 && id<=13)||(id>=100 && id<=111))) command(id-100);
+        if (l && HIWORD(w)==BN_CLICKED && ((id>=10 && id<=15)||(id>=100 && id<=111))) command(id-100);
         return 0;
     }
     if (msg==WM_DESTROY) {
@@ -479,7 +516,7 @@ void show() {
     // Composited child repaints can keep WM_PAINT pending and starve timers.
     HWND h=CreateWindowExW(0,L"PremeDesk",title,style,a.left,a.top,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     if(!h)return;
-    RECT r{0,0,px(542),px(580)};
+    RECT r{0,0,px(800),px(580)};
     AdjustWindowRectExForDpi(&r,style,FALSE,0,GetDpiForWindow(h));
     int width=r.right-r.left,height=r.bottom-r.top;
     SetWindowPos(h,HWND_TOP,(a.left+a.right-width)/2,(a.top+a.bottom-height)/2,width,height,SWP_NOACTIVATE);

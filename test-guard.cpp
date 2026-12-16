@@ -87,7 +87,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
     SendDlgItemMessageW(desk::window,13,BM_CLICK,0,0);
     pump(180);
     if(desk::page!=4 || !capture(desk::window,L"screens/taskbar.png"))return 71;
-    desk::command(10);pump(140);
+    SendDlgItemMessageW(desk::window,14,BM_CLICK,0,0);pump(140);
     if(desk::page!=5 || !capture(desk::window,L"screens/meter.png"))return 72;
     desk::command(9);desk::command(11);
     if(task::scale!=110 || task::anchor!=13)return 73;
@@ -95,7 +95,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
     if(task::anchor!=0)return 75;
     desk::command(7);desk::command(11);
     if(task::anchor!=100)return 76;
-    desk::command(2);desk::command(3);
+    desk::command(2);SendDlgItemMessageW(desk::window,13,BM_CLICK,0,0);
     if(desk::page!=4 || task::scale!=100 || task::anchor!=12)return 74;
     desk::command(3);
     if(pad::enabled)return 46;
@@ -120,10 +120,12 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
     formatTray(hover);
     if(!wcsstr(hover,L"Off"))return 44;
     SendDlgItemMessageW(desk::window,100,BM_CLICK,0,0);
-    desk::command(7);
+    SendDlgItemMessageW(desk::window,15,BM_CLICK,0,0);
     if(desk::page!=3 || guard::keepAwake)return 24;
     desk::command(4);
-    desk::command(0);
+    SendDlgItemMessageW(desk::window,11,BM_CLICK,0,0);
+    SendDlgItemMessageW(desk::window,107,BM_CLICK,0,0);
+    SendDlgItemMessageW(desk::window,15,BM_CLICK,0,0);
     desk::command(1);
     if(!guard::motion || !guard::night)return 25;
     SendDlgItemMessageW(desk::window,105,BM_CLICK,0,0);
@@ -144,6 +146,14 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
     if(!capture(feedback,L"screens/pin.png")) return 13;
     pump(1050);
     if(feedback)return 14;
+    for(int i=0;i<12;++i){
+        guard::toggleShield();
+        wchar_t state[64]{};
+        if(!feedback || !GetWindowTextW(feedback,state,64) ||
+           lstrcmpW(state,guard::enabled?L"ScreenGuard · On":L"ScreenGuard · Off"))return 117;
+    }
+    pump(1200);
+    if(feedback)return 118;
     guard::saveDelay(-5);
     if(guard::delay!=5)return 15;
     guard::saveDelay(8500);

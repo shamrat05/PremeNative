@@ -117,31 +117,49 @@ LRESULT CALLBACK draw(HWND h,UINT m,WPARAM w,LPARAM l) {
     FillRect(dc,&r,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
     SetBkMode(dc,TRANSPARENT);
     int line=r.bottom/2;
-    auto font=CreateFontW(-line*3/4,0,0,0,FW_SEMIBOLD,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
-    auto prev=SelectObject(dc,font);
+    auto face=[](int height,int weight){
+        return CreateFontW(-height,0,0,0,weight,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
+    };
+    wchar_t values[2][40]{};
+    auto unitFont=face(line*3/5,FW_MEDIUM);
+    auto prev=SelectObject(dc,unitFont);
+    SIZE unit{};
+    GetTextExtentPoint32W(dc,L"MB/s",4,&unit);
+    int end=r.right-line/5-unit.cx, right=end-line/6, left=line*4/5;
+    auto font=face(line*3/4,FW_SEMIBOLD);
+    SelectObject(dc,font);
+    int widest=0;
     for(int i=0;i<2;++i) {
-        RECT row{line/5,i*line,r.right-line/4,(i+1)*line};
-        constexpr UINT flags=DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX;
-        SetTextColor(dc,light?RGB(26,47,220):RGB(158,188,255));
-        DrawTextW(dc,i?L"↑":L"↓",1,&row,flags);
-        double speed=i?rates.up:rates.down;
-        wchar_t value[40]{};
-        formatSpeed(value,speed);
-        if(!rates.count)lstrcpyW(value,L"… MB/s");
-        row.left+=line*2/3;
+        formatSpeed(values[i],i?rates.up:rates.down);
+        if(!rates.count)lstrcpyW(values[i],L"…");
+        if(auto space=wcschr(values[i],L' '))*space=0;
         SIZE size{};
-        GetTextExtentPoint32W(dc,value,lstrlenW(value),&size);
-        HFONT compact=nullptr;
-        if(size.cx>row.right-row.left) {
-            int height=MulDiv(line*3/4,row.right-row.left-3,size.cx);
-            compact=CreateFontW(-height,0,0,0,FW_SEMIBOLD,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
-            if(compact)SelectObject(dc,compact);
-        }
-        SetTextColor(dc,light?RGB(11,15,26):RGB(251,252,255));
-        DrawTextW(dc,value,-1,&row,flags|DT_RIGHT);
-        if(compact){SelectObject(dc,font);DeleteObject(compact);}
+        GetTextExtentPoint32W(dc,values[i],lstrlenW(values[i]),&size);
+        if(size.cx>widest)widest=size.cx;
     }
-    SelectObject(dc,prev);DeleteObject(font);
+    if(widest>0 && widest>right-left) {
+        SelectObject(dc,prev);DeleteObject(font);
+        font=face(MulDiv(line*3/4,right-left-2,widest),FW_SEMIBOLD);
+    }
+    for(int i=0;i<2;++i) {
+        RECT row{left,i*line,right,(i+1)*line};
+        constexpr UINT flags=DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX;
+        int x=line*2/5,y=i*line+line/2,d=(i?-1:1)*line/4;
+        auto color=light?(i?RGB(0,102,91):RGB(34,61,194)):(i?RGB(111,226,197):RGB(155,183,255));
+        HPEN pen=CreatePen(PS_SOLID,(line+7)/14,color);
+        auto before=SelectObject(dc,pen);
+        MoveToEx(dc,x,y-d,nullptr);LineTo(dc,x,y+d);
+        MoveToEx(dc,x-abs(d)*2/3,y+d/3,nullptr);LineTo(dc,x,y+d);LineTo(dc,x+abs(d)*2/3,y+d/3);
+        SelectObject(dc,before);DeleteObject(pen);
+        SelectObject(dc,font);
+        SetTextColor(dc,light?RGB(11,15,26):RGB(251,252,255));
+        DrawTextW(dc,values[i],-1,&row,flags|DT_RIGHT);
+        row.left=end;row.right=r.right;
+        SelectObject(dc,unitFont);
+        SetTextColor(dc,light?RGB(66,71,90):RGB(191,199,220));
+        DrawTextW(dc,L"MB/s",-1,&row,flags);
+    }
+    SelectObject(dc,prev);DeleteObject(font);DeleteObject(unitFont);
     BitBlt(out,0,0,r.right,r.bottom,dc,0,0,SRCCOPY);
     SelectObject(dc,old);DeleteObject(bmp);DeleteDC(dc);
     if(m==WM_PAINT)EndPaint(h,&ps);
