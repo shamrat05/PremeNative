@@ -147,13 +147,26 @@ LRESULT CALLBACK draw(HWND h,UINT m,WPARAM w,LPARAM l) {
     if(m==WM_PAINT)EndPaint(h,&ps);
     return 0;
 }
-void hide() {
+// Explorer can publish a tray icon before its taskbar and UI Automation
+// tree are ready. Retry failed placement only, never poll a healthy meter.
+unsigned retryCount;
+void retry() {
+    constexpr UINT delays[]={300,750,1500,3000,6000,12000,24000,45000};
+    if(!meter || guard::active || retryCount>=sizeof delays/sizeof *delays)return;
+    if(!retryCount && !testing)diagnostic("meter waiting for Explorer");
+    if(SetTimer(host,42,delays[retryCount],nullptr))++retryCount;
+}
+void clearBadge() {
     if(badge && IsWindowVisible(badge))ShowWindow(badge,SW_HIDE);
+    KillTimer(host,36);
+    ++generation;rates={};
+}
+void hide() {
+    KillTimer(host,42);
+    clearBadge();
     if(windowsChanged){UnhookWinEvent(windowsChanged);windowsChanged=nullptr;}
     KillTimer(host,40);
     KillTimer(host,41);
-    KillTimer(host,36);
-    ++generation;rates={};
 }
 bool visible(RECT& r) {
     return meter && !guard::active && IsWindowVisible(bar) && GetWindowRect(bar,&r) &&
@@ -230,18 +243,23 @@ void show() {
     if(InterlockedCompareExchange(&busy,0,2)!=2)return;
     if(search.version!=generation){refresh(true);return;}
     RECT r{};
-    if(!visible(r) || !EqualRect(&r,&search.rect) || bar!=search.taskbar)return;
-    if(IsRectEmpty(&search.answer)){hide();return;}
+    if(!visible(r)){hide();return;}
+    if(!EqualRect(&r,&search.rect) || bar!=search.taskbar){refresh(true);return;}
+    // Keep listening for layout changes when an initially crowded bar
+    // has no free space. A later window close may be the only signal.
+    if(IsRectEmpty(&search.answer)){clearBadge();retry();return;}
     if(badge && IsWindowVisible(badge) && EqualRect(&place,&search.answer))return;
     place=search.answer;
     if(!badge) {
         WNDCLASSW wc{};wc.lpfnWndProc=draw;wc.hInstance=GetModuleHandleW(nullptr);
         wc.lpszClassName=L"PremeNetworkRates";
-        if(!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return;
+        if(!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS){retry();return;}
         badge=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST|WS_EX_NOACTIVATE|WS_EX_LAYERED|WS_EX_TRANSPARENT,
             wc.lpszClassName,L"Network speed",WS_POPUP,0,0,0,0,nullptr,nullptr,wc.hInstance,nullptr);
-        if(!badge)return;
-        SetLayeredWindowAttributes(badge,0,250,LWA_ALPHA);
+        if(!badge){retry();return;}
+        if(!SetLayeredWindowAttributes(badge,0,250,LWA_ALPHA)){
+            DestroyWindow(badge);badge=nullptr;retry();return;
+        }
         int round=3;DwmSetWindowAttribute(badge,33,&round,sizeof round);
     }
     DWORD theme=0,size=sizeof theme;
@@ -249,9 +267,15 @@ void show() {
         L"SystemUsesLightTheme",RRF_RT_REG_DWORD,nullptr,&theme,&size);
     light=theme!=0;
 
-    SetWindowPos(badge,HWND_TOPMOST,place.left,place.top,search.width,search.height,SWP_NOACTIVATE|SWP_SHOWWINDOW);
+    if(!SetWindowPos(badge,HWND_TOPMOST,place.left,place.top,search.width,search.height,SWP_NOACTIVATE|SWP_SHOWWINDOW)){
+        hide();retry();return;
+    }
     InvalidateRect(badge,nullptr,FALSE);
-    if(!SetTimer(host,36,1000,nullptr))hide();else sample();
+    if(!SetTimer(host,36,1000,nullptr)){hide();retry();return;}
+    KillTimer(host,42);
+    if(retryCount)diagnostic("meter recovered");
+    retryCount=0;
+    sample();
 }
 void CALLBACK layoutChanged(HWINEVENTHOOK,DWORD,HWND,LONG,LONG,DWORD,DWORD);
 void refresh(bool recheck) {
@@ -268,7 +292,7 @@ void refresh(bool recheck) {
     int limit=MulDiv(36*scale,GetDpiForWindow(bar),9600);
     if(height>limit)height=limit;
     search={host,bar,r,{},limit*23/10,height,anchor,generation};
-    if(!QueueUserWorkItem(findSpace,nullptr,WT_EXECUTEDEFAULT))InterlockedExchange(&busy,0);
+    if(!QueueUserWorkItem(findSpace,nullptr,WT_EXECUTEDEFAULT)){InterlockedExchange(&busy,0);retry();}
 }
 void sample() {
     RECT r{};
@@ -311,22 +335,32 @@ void stop() {
     screens.count=0;
     badge=bar=nullptr;
 }
-void setup() {
+void setup(bool recovering=false) {
     stop();
+    if(!recovering)retryCount=0;
     if(testing || benchmark)return;
     bar=FindWindowW(L"Shell_TrayWnd",nullptr);
-    if(!bar || !GetWindowRect(bar,&bounds))return;
+    if(!bar || !GetWindowRect(bar,&bounds)){bar=nullptr;retry();return;}
     MONITORINFO mi{};mi.cbSize=sizeof mi;
-    if(!GetMonitorInfoW(MonitorFromWindow(bar,MONITOR_DEFAULTTOPRIMARY),&mi))return;
+    if(!GetMonitorInfoW(MonitorFromWindow(bar,MONITOR_DEFAULTTOPRIMARY),&mi)){bar=nullptr;retry();return;}
     bottom=mi.rcMonitor.bottom;
     screens.rects[0]=mi.rcMonitor;
     screens.count=1;
     if(GetSystemMetrics(SM_CMONITORS)>1)
         EnumDisplayMonitors(nullptr,nullptr,collectMonitor,reinterpret_cast<LPARAM>(&screens));
     DWORD pid=0;GetWindowThreadProcessId(bar,&pid);
-    if(!meter || !pid)return;
+    if(!meter)return;
+    if(!pid){bar=nullptr;retry();return;}
     locations=SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE,EVENT_OBJECT_LOCATIONCHANGE,nullptr,movedBar,pid,0,WINEVENT_OUTOFCONTEXT);
     refresh();
+    if(!locations || !IsWindowVisible(bar) || IsRectEmpty(&bounds))retry();
+}
+void recoverMeter() {
+    KillTimer(host,42);
+    if(!meter || guard::active || testing || benchmark)return;
+    if(!locations || !IsWindow(bar) || !IsWindowVisible(bar) || IsRectEmpty(&bounds) || FindWindowW(L"Shell_TrayWnd",nullptr)!=bar)
+        setup(true);
+    else refresh(true);
 }
 void movement(POINT pt) {
     if(!bar || edgePending || (!edge && !meter) || !screens.nearBottom(pt))return;

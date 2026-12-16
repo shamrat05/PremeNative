@@ -98,7 +98,7 @@ Open **ScreenGuard** and choose **Preview blackout**. The preview returns automa
 
 Open **ScreenGuard → Wake and quiet hours**. Turn on **Quiet hours** and click the start and end times to change them. Equal times cover the whole day. ScreenGuard must be enabled for automatic blackout.
 
-Quiet hours skip the clock. ScreenGuard dismisses taskbar previews, including grouped windows, and hides the pointer during blackout. A popup may briefly appear before Windows moves it behind ScreenGuard. Windows controls the lock screen and security prompts.
+Quiet hours hide the clock and tips during blackout. They leave ASUS OLED Care running. ScreenGuard dismisses taskbar previews, including grouped windows, and hides the pointer during blackout. A popup may briefly appear before Windows moves it behind ScreenGuard. Windows controls the lock screen and security prompts.
 
 On supported ASUS laptops, use **Open MyASUS → Device Settings → ASUS OLED Care** to change **Pixel Refresh** itself. ScreenGuard leaves the ASUS settings alone. [ASUS OLED Care guide](https://www.asus.com/uk/support/faq/1045651/)
 
@@ -124,6 +124,8 @@ The switch uses more battery. Closing the lid or choosing Sleep still follows yo
 Download the latest EXE to Downloads and choose **Install**. Preme Native backs up the installed copy, returns parked windows, closes the old instance and starts the new one. It verifies the notification icon and message loop. Check the hidden icons menu if the icon is tucked away. If startup fails, setup attempts to restore the previous version.
 
 For unattended updates use `PremeNative.exe --install`. Wait for the installer process itself to exit. Exit code 0 indicates success. If setup fails, check `%LOCALAPPDATA%\PremeNative\diagnostic.log` for the step and error code. One previous 128 KiB log is retained. Logs omit window titles, commands and input.
+
+**After a restart.** Start at sign-in uses a Windows logon task for your account with normal permissions. It works on battery and AC. If Task Scheduler is unavailable, Preme can use the Startup folder. If you already have a Startup folder shortcut, turn the switch off and on once to use the logon task. With network speed enabled, Preme waits for Explorer to make space. An auto-hidden taskbar shows the meter when you bring the bar into view.
 
 For portable use, exit the previous copy and choose **Run portable**. To remove the app, turn off sign-in startup before exiting and deleting the EXE.
 

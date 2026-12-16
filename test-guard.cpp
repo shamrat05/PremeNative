@@ -41,6 +41,24 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
     wc.lpszClassName=L"PremePinStatus";
     if(!RegisterClassW(&wc))return 5;
     host=CreateWindowExW(0,L"STATIC",L"",0,0,0,0,0,HWND_MESSAGE,nullptr,inst,nullptr);
+    // A failed first placement schedules bounded retries. Blackout and
+    // disabling the meter must leave no retry timer behind.
+    task::meter=true;
+    for(int i=0;i<20;++i)task::retry();
+    if(task::retryCount!=8 || !KillTimer(host,42))return 90;
+    task::retry();
+    if(KillTimer(host,42))return 91;
+    task::retryCount=0;
+    task::retry();
+    task::hide();
+    if(KillTimer(host,42))return 92;
+    guard::active=true;
+    task::retry();
+    guard::active=false;
+    task::meter=false;
+    task::retry();
+    if(KillTimer(host,42))return 93;
+    task::retryCount=0;
     preferences();
     guard::enabled=true;
     guard::hotkey=true;

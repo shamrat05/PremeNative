@@ -12,6 +12,8 @@ extern "C" {
 #include <hidsdi.h>
 }
 #include <shlobj.h>
+#include <taskschd.h>
+#include <sddl.h>
 #include <tlhelp32.h>
 #include <dwmapi.h>
 #include <cstdio>
@@ -1494,6 +1496,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         return TRUE;
     }
     case WM_TIMER:
+        if(w==42){task::recoverMeter();return 0;}
         if(w==36){task::sample();return 0;}
         if(w==37){KillTimer(host,37);task::refresh();return 0;}
         if(w==38){task::reveal();return 0;}

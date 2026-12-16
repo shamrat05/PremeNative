@@ -22,7 +22,7 @@ const wchar_t* settingsRows[][8]={
     {L"Show network speed in MB/s",L"Reveal auto-hidden taskbar at bottom edge",L"Volume over gaps and notification icons",L"Two-finger scrolling",L"Scroll up to restore or maximize",L"Scroll down to restore or minimize"},
     {L"Meter size",L"Position from left",L"Reset size and position",L"Back to Taskbar"}
 };
-bool shortcut(bool write=false) {
+bool startupLink(bool write=false) {
     wchar_t folder[MAX_PATH]{},file[MAX_PATH]{},exe[MAX_PATH]{},dest[MAX_PATH]{};
     if (FAILED(SHGetFolderPathW(nullptr,CSIDL_STARTUP,nullptr,0,folder)) ||
         swprintf_s(file,L"%s\\Preme Native.lnk",folder)<0 || !GetModuleFileNameW(nullptr,exe,MAX_PATH)) return false;
@@ -43,14 +43,99 @@ bool shortcut(bool write=false) {
     }
     return ok;
 }
+// The logon task runs only for this user's interactive session. Never
+// modify legacy tasks or another executable that happens to share a name.
+template<class T> struct Interface {
+    T* p=nullptr;
+    ~Interface(){if(p)p->Release();}
+    T* operator->() const {return p;}
+};
+struct Text {
+    BSTR value;
+    explicit Text(const wchar_t* s=nullptr):value(SysAllocString(s)){}
+    ~Text(){SysFreeString(value);}
+};
+enum class Startup { missing, enabled, unavailable };
+Startup logonTask(bool create=false,bool remove=false) {
+    if(testing || benchmark)return Startup::unavailable;
+    wchar_t exe[MAX_PATH]{},name[256]{};
+    if(!GetModuleFileNameW(nullptr,exe,MAX_PATH))return Startup::unavailable;
+    HANDLE token=nullptr;
+    if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token))return Startup::unavailable;
+    alignas(TOKEN_USER) BYTE data[sizeof(TOKEN_USER)+SECURITY_MAX_SID_SIZE]{};
+    DWORD used=0;
+    BOOL ok=GetTokenInformation(token,TokenUser,data,sizeof data,&used);
+    CloseHandle(token);
+    wchar_t* sid=nullptr;
+    if(!ok || !ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(data)->User.Sid,&sid))
+        return Startup::unavailable;
+    swprintf_s(name,L"Preme Native - %s",sid);
+    Text user(sid),root(L"\\"),key(name),path(exe),args(L"--tray"),limit(L"PT0S");
+    LocalFree(sid);
+    if(!user.value || !root.value || !key.value || !path.value || !args.value || !limit.value)
+        return Startup::unavailable;
+    Interface<ITaskService> service;
+    Interface<ITaskFolder> folder;
+    Interface<IRegisteredTask> job;
+    VARIANT nil{},who{};
+    who.vt=VT_BSTR;who.bstrVal=user.value;
+    if(FAILED(CoCreateInstance(__uuidof(TaskScheduler),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&service.p))) ||
+       FAILED(service->Connect(nil,nil,nil,nil)) || FAILED(service->GetFolder(root.value,&folder.p)))
+        return Startup::unavailable;
+    Interface<ITaskDefinition> def;
+    Interface<IActionCollection> actions;
+    Interface<IAction> action;
+    Interface<IExecAction> exec;
+    HRESULT hr=folder->GetTask(key.value,&job.p);
+    if(SUCCEEDED(hr)) {
+        Text file,options;
+        VARIANT_BOOL enabled=VARIANT_FALSE;
+        LONG count=0;
+        if(FAILED(job->get_Definition(&def.p)) || FAILED(def->get_Actions(&actions.p)) ||
+           FAILED(actions->get_Count(&count)) || count!=1 || FAILED(actions->get_Item(1,&action.p)) ||
+           FAILED(action->QueryInterface(IID_PPV_ARGS(&exec.p))) ||
+           FAILED(exec->get_Path(&file.value)) || !file.value || lstrcmpiW(file.value,exe) ||
+           FAILED(exec->get_Arguments(&options.value)) || !options.value || lstrcmpW(options.value,args.value) ||
+           FAILED(job->get_Enabled(&enabled)))return Startup::unavailable;
+        if(remove)return SUCCEEDED(folder->DeleteTask(key.value,0))?Startup::missing:Startup::enabled;
+        if(!enabled && create)enabled=SUCCEEDED(job->put_Enabled(VARIANT_TRUE))?VARIANT_TRUE:VARIANT_FALSE;
+        return enabled?Startup::enabled:Startup::unavailable;
+    }
+    if(hr!=HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND))return Startup::unavailable;
+    if(!create)return Startup::missing;
+    Interface<IPrincipal> principal;
+    Interface<ITaskSettings> config;
+    Interface<ITriggerCollection> triggers;
+    Interface<ITrigger> trigger;
+    Interface<ILogonTrigger> logon;
+    if(FAILED(service->NewTask(0,&def.p)) || FAILED(def->get_Principal(&principal.p)) ||
+       FAILED(principal->put_UserId(user.value)) || FAILED(principal->put_LogonType(TASK_LOGON_INTERACTIVE_TOKEN)) ||
+       FAILED(principal->put_RunLevel(TASK_RUNLEVEL_LUA)) || FAILED(def->get_Settings(&config.p)) ||
+       FAILED(config->put_DisallowStartIfOnBatteries(VARIANT_FALSE)) ||
+       FAILED(config->put_StopIfGoingOnBatteries(VARIANT_FALSE)) ||
+       FAILED(config->put_ExecutionTimeLimit(limit.value)) ||
+       FAILED(config->put_MultipleInstances(TASK_INSTANCES_IGNORE_NEW)) ||
+       FAILED(def->get_Triggers(&triggers.p)) || FAILED(triggers->Create(TASK_TRIGGER_LOGON,&trigger.p)) ||
+       FAILED(trigger->QueryInterface(IID_PPV_ARGS(&logon.p))) || FAILED(logon->put_UserId(user.value)) ||
+       FAILED(def->get_Actions(&actions.p)) || FAILED(actions->Create(TASK_ACTION_EXEC,&action.p)) ||
+       FAILED(action->QueryInterface(IID_PPV_ARGS(&exec.p))) || FAILED(exec->put_Path(path.value)) ||
+       FAILED(exec->put_Arguments(args.value)))return Startup::unavailable;
+    hr=folder->RegisterTaskDefinition(key.value,def.p,TASK_CREATE,who,nil,TASK_LOGON_INTERACTIVE_TOKEN,nil,&job.p);
+    if(FAILED(hr))diagnostic("register logon task",DWORD(hr));
+    return SUCCEEDED(hr)?Startup::enabled:Startup::unavailable;
+}
+bool shortcut(){return startupLink() || logonTask()==Startup::enabled;}
 void toggleStartup() {
-    if (shortcut()) {
-        wchar_t path[MAX_PATH]{};
-        if (SUCCEEDED(SHGetFolderPathW(nullptr,CSIDL_STARTUP,nullptr,0,path)) && lstrlenW(path)<MAX_PATH-20)
-            DeleteFileW(lstrcatW(path,L"\\Preme Native.lnk"));
-    } else shortcut(true);
+    if (automatic) {
+        if(startupLink()){
+            wchar_t path[MAX_PATH]{};
+            if(SUCCEEDED(SHGetFolderPathW(nullptr,CSIDL_STARTUP,nullptr,0,path)) && lstrlenW(path)<MAX_PATH-20)
+                DeleteFileW(lstrcatW(path,L"\\Preme Native.lnk"));
+        }
+        logonTask(false,true);
+    } else if(logonTask(true)!=Startup::enabled)startupLink(true);
     bool after=shortcut();
-    if (after==automatic) statusTip(L"Check Startup folder");
+    if (after==automatic) statusTip(L"Check sign-in settings");
     automatic=after;
 }
 int px(int n){return scale(window,n);}
@@ -332,12 +417,12 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         const wchar_t* help[]={L"Hold a title bar or the Preme icon to pin or unpin.",
             L"Fade to black after a pause. Tap, click or press a key to return.",
             L"Choose how Preme starts and how your windows move.",
-            L"Quiet hours hide the clock and skip the wake tips.",
+            L"Quiet hours hide the clock and tips during blackout.",
             L"See download and upload rates in a free taskbar gap.",
             L"Choose a size and drag the marker along the taskbar."};
         text(dc,normal,muted,{px(26),px(126),px(524),px(165)},help[page]);
         if(page==1) text(dc,small,accent,{px(26),px(156),px(518),px(185)},guard::hotkey?L"Ctrl + Space   ·   Toggle ScreenGuard":L"Ctrl + Space is unavailable. Use the switch below.");
-        if(page==3) text(dc,small,accent,{px(26),px(156),px(518),px(185)},L"Click a time to advance one hour. Equal times mean all day.");
+        if(page==3) text(dc,small,accent,{px(26),px(156),px(518),px(185)},L"ASUS Pixel Refresh is controlled separately in MyASUS.");
         if(page==2 || page==4) {
             text(dc,small,accent,{px(26),px(156),px(518),px(185)},page==4?L"TASKBAR":L"STARTUP AND MOTION");
             int y=page==4?335:288;
