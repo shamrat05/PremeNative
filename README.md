@@ -112,7 +112,13 @@ Studies of the exact 20–20–20 routine have found [some symptom relief with r
 
 Hover over the tray icon to check how many corners are occupied, whether gestures are paused and when ScreenGuard will start.
 
-Open **ScreenGuard** and choose **5-second blackout**. The preview returns automatically. In Idle mode, ScreenGuard waits for your chosen idle delay, fades the desktop to black and briefly shows the time and battery level when available. The text shifts slightly before it disappears.
+Open **ScreenGuard** and choose **Test screen fades**. The preview returns automatically. In Idle mode, ScreenGuard waits for your chosen idle delay, fades the desktop to black and briefly shows the time and battery level when available. The text shifts slightly before it disappears.
+
+**Screen fades** controls both ScreenGuard and every Pace routine. Choose Quick (0.60 seconds to black, 0.35 seconds back), Smooth (1.80 and 0.85 seconds, the default) or Gentle (3.20 and 1.60 seconds). Adjust either slider to save a Custom pair from 0.10 to 10 seconds per direction. Choose **Preview fades** to try it. Windows reduced motion takes priority.
+
+<img src="screens/fades.png" width="580" alt="Screen fades settings with separate controls for fading to black and returning to the desktop">
+
+Pace starts the break timer once the screen is fully black. The next work interval starts when the desktop has fully returned.
 
 Press **Ctrl + Space** to turn automatic blackout on or off. The switch in Settings shows the same state.
 
@@ -120,7 +126,7 @@ Press **Ctrl + Space** to turn automatic blackout on or off. The switch in Setti
 
 [![ScreenGuard blackout with a clock, remaining battery and a tip for adjusting the delay](screens/blackout.png)](screens/blackout.png)
 
-- The settings switch updates in place. **Ctrl + Space** switches ScreenGuard on or off with a brief confirmation. When starting Idle mode, use the left or right arrow within three seconds to change the delay by 15 seconds.
+- The settings switch updates in place. **Ctrl + Space** starts or stops automatic blackout. Use the picker to choose a routine. Adjust the idle delay and fades in Settings.
 - While the blackout instructions are visible, press **Enter** to hide them and keep the screen dark. Turn **ScreenGuard → Show wake tips** back on to see them again. If another program has already reserved Enter, the prompt is omitted.
 - Click, tap or press a hardware key to return. Turn on **Wake on pointer movement** to wake with a short glide. A resting finger may send no movement. **Ctrl + Alt + 0** also clears the overlay and returns parked windows.
 - **Use Win + L for privacy.** ScreenGuard leaves your session unlocked. A wake key can reach the active application. Windows still controls sleep.

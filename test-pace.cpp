@@ -21,7 +21,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
     guard::delay=50;
     auto hot=[](int id){::proc(host,WM_HOTKEY,id,0);};
     hot(59);
-    if(!pace::picker || !guard::enabled || pace::mode)return 3;
+    if(!pace::picker || !guard::enabled || pace::mode || guard::keysUntil)return 3;
     hot(64);
     if(pace::mode!=4 || guard::keysUntil)return 4;
     hot(63);hot(63);
@@ -39,6 +39,42 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
     if(guard::enabled || pace::picker || guard::keysUntil)return 9;
     dismissTip();
     desk::show();
+    namespace fade=guard::fade;
+    SendDlgItemMessageW(desk::window,17,BM_CLICK,0,0);
+    if(desk::page!=7 || fade::choice!=1)return 35;
+    desk::command(5);desk::command(6);
+    if(fade::choice!=3 || fade::custom.dark!=1900 || fade::custom.back!=750)return 36;
+    for(int i=0;i<4;++i) {
+        desk::command(i);
+        auto v=fade::current();
+        if(i==3 && (v.dark!=1900 || v.back!=750))return 37;
+        for(int kind=0;kind<3;++kind){
+            guard::begin(kind==1,kind==2);
+            if(!guard::curtain)return 38;
+            ShowWindow(guard::curtain,SW_HIDE);
+            if(fade::running.dark!=v.dark || fade::running.back!=v.back)return 39;
+            for(bool back:{false,true}){
+                DWORD ms=back?v.back:v.dark;
+                double last=0;
+                for(DWORD at=0;at<=ms;++at){
+                    auto k=fade::progress(at,back);
+                    if(k<last || k>1 || (!at && k!=0) || (at==ms/2 && k!=0.5))return 40;
+                    last=k;
+                }
+                if(last!=1)return 41;
+            }
+            guard::began=GetTickCount64()-v.dark/2;
+            guard::tickGuard();
+            if(guard::alpha<0.49 || guard::alpha>0.7)return 42;
+            guard::wake();
+            guard::began=GetTickCount64()-v.back;
+            guard::tickGuard();
+            if(guard::active || guard::curtain)return 43;
+        }
+    }
+    fade::adjust(false,0);fade::adjust(true,10001);
+    if(fade::custom.dark!=100 || fade::custom.back!=10000)return 44;
+    desk::command(1);
     SendDlgItemMessageW(desk::window,16,BM_CLICK,0,0);
     if(desk::page!=6)return 10;
     auto field=[](int n,int v){SetDlgItemInt(desk::window,120+n,v,FALSE);};

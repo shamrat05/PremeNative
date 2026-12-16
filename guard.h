@@ -189,6 +189,37 @@ void delayText(wchar_t (&s)[48]) {
     else if (delay%60) swprintf_s(s,L"%lu min %lu sec",delay/60,delay%60);
     else swprintf_s(s,L"%lu min",delay/60);
 }
+namespace fade {
+struct Timing { DWORD dark,back; };
+constexpr Timing presets[]={{600,350},{1800,850},{3200,1600}};
+constexpr const wchar_t* names[]={L"Quick",L"Smooth",L"Gentle",L"Custom"};
+constexpr DWORD minimum=100,maximum=10000;
+DWORD choice=1;
+Timing custom=presets[1],running=presets[1];
+Timing current(){return choice<3?presets[choice]:custom;}
+void load(){
+    choice=get(L"FadePreset",1);
+    if(choice>3)choice=1;
+    custom={get(L"FadeDarkMs",1800),get(L"FadeBackMs",850)};
+    if(custom.dark<minimum || custom.dark>maximum)custom.dark=1800;
+    if(custom.back<minimum || custom.back>maximum)custom.back=850;
+}
+void save(){
+    if(choice==3){put(L"FadeDarkMs",custom.dark);put(L"FadeBackMs",custom.back);}
+    put(L"FadePreset",choice);
+}
+void adjust(bool back,int ms) {
+    custom=current();
+    choice=3;
+    (back?custom.back:custom.dark)=ms<int(minimum)?minimum:ms>int(maximum)?maximum:DWORD(ms);
+}
+double progress(ULONGLONG elapsed,bool returning) {
+    DWORD ms=returning?running.back:running.dark;
+    if(reducedMotion || elapsed>=ms)return 1;
+    double t=double(elapsed)/ms;
+    return t*t*(3-2*t);
+}
+}
 #include "pace.h"
 void saveDelay(int seconds) {
     delay=DWORD(seconds<5?5:seconds>7200?7200:seconds);
@@ -330,11 +361,10 @@ void shortcut() {
     toggleShield(false);
     if(active){announceAfterWake=true;return;}
     if(!enabled || !pace::open())showState();
-    else if(!pace::mode)arrows(true);
 }
 void cycleKey(int delta) {
     pace::step(delta);
-    arrows(pace::picker && !pace::mode);
+    arrows(false);
 }
 void render(HDC dc,RECT area,bool tip,ULONGLONG seconds) {
     SYSTEMTIME time{};
@@ -384,7 +414,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         wake();return 0;
     }
     if (msg==WM_TIMER && w==33) {
-        if (preview && GetTickCount64()-began>6500) clear();
+        if (preview && GetTickCount64()-began>(waking?fade::running.back:fade::running.dark+1800)+3000ULL) clear();
         else {syncNight();cover();}
         return 0;
     }
@@ -427,6 +457,7 @@ void begin(bool test=false,bool timed=false) {
     bool hover=shellHover(WindowFromPoint(origin));
     KillTimer(host,27);
     pace::resting=timed;
+    fade::running=fade::current();
     active=true;preview=test;waking=false;
     task::hide();
     queueTray();
@@ -471,13 +502,11 @@ void tickGuard() {
         InvalidateRect(curtain,nullptr,FALSE);
         return;
     }
-    double t=(now-began)/(pace::resting?350.0:waking?850.0:1800.0);
-    if (t>1 || reducedMotion) t=1;
-    double k=t*t*(3-2*t);
+    double k=fade::progress(now-began,waking);
     alpha=waking?startAlpha*(1-k):k;
     BYTE opacity=BYTE(alpha*255);
     if (!SetLayeredWindowAttributes(curtain,0,opacity?opacity:1,LWA_ALPHA)) {clear();return;}
-    if (t<1) return;
+    if (k<1) return;
     if (waking) {
         bool show=wakeLabel && !preview && enabled && !pace::resting;
         bool changed=announceAfterWake;
@@ -568,6 +597,7 @@ void startup() {
     tips=get(L"GuardTips",0);
     delay=get(L"IdleSeconds",120);
     if (delay<5 || delay>7200) delay=120;
+    fade::load();
     pace::load();
     hotkey=RegisterHotKey(host,59,MOD_CONTROL|MOD_NOREPEAT,VK_SPACE);
     quietUntil=GetTickCount64()+delay*1000ULL;
