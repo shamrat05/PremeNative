@@ -18,7 +18,7 @@ const wchar_t* settingsRows[][8]={
     {},
     {L"ScreenGuard",L"Idle delay",L"Preview blackout",L"Black out now",L"Show tips during blackout",L"Confirm when I return",L"Show shortcut at sign-in",L"Wake and quiet hours"},
     {L"Start at sign-in",L"Slide speed",L"Edit shortcuts and app rules",L"Reload saved rules",L"Return all windows",L"Pause gestures"},
-    {L"Wake on touchpad or mouse movement",L"Quiet hours",L"Start",L"End",L"Keep PC awake on AC and battery",L"Open MyASUS",L"Back to ScreenGuard"},
+    {L"Wake on touchpad or mouse movement",L"Quiet hours",L"Start",L"End",L"Keep PC awake on AC and battery",L"Keep display black during quiet hours",L"Open MyASUS",L"Back to ScreenGuard"},
     {L"Show network speed in MB/s",L"Reveal auto-hidden taskbar at bottom edge",L"Volume over gaps and notification icons",L"Two-finger scrolling",L"Scroll up to restore or maximize",L"Scroll down to restore or minimize"},
     {L"Meter size",L"Position from left",L"Reset size and position",L"Back to Taskbar"}
 };
@@ -173,9 +173,9 @@ void build() {
         button(107,L"Beside tray",274,487,244,39);
     }
     int row=0;
-    for(int i=0;i<(page==0?10:page==1?8:page==3?7:page==5?4:6);++i) {
+    for(int i=0;i<(page==0?10:(page==1 || page==3)?8:page==5?4:6);++i) {
         if(page==0 && i>=4 && i<=6)continue;
-        int y=196+(page==1?42:47)*row++;
+        int y=196+(page==1 || page==3?42:47)*row++;
         if((page==4 && i>=3) || (page==2 && i>=2))y+=32;
         if(page==4 && !i) {
             button(100,settingsRows[page][i],24,y,394,43);
@@ -189,7 +189,7 @@ void build() {
             continue;
         }
         bool delay=page==1 && i==1;
-        button(100+i,page?settingsRows[page][i]:gestures[i],24,y,delay?394:494,page==1?38:43);
+        button(100+i,page?settingsRows[page][i]:gestures[i],24,y,delay?394:494,(page==1 || page==3)?38:43);
         if(delay) {
             button(110,L"−",422,y,46,38);
             button(111,L"+",472,y,46,38);
@@ -241,10 +241,11 @@ void draw(DRAWITEMSTRUCT& d) {
             if (i==0) on=guard::motion;
             else if (i==1) on=guard::night;
             else if (i==4) on=guard::keepAwake;
+            else if (i==5) on=guard::nightDisplay;
             else {
                 slider=false;
                 if(i==2 || i==3) swprintf_s(hint,L"%02lu:00",i==2?guard::fromHour:guard::toHour);
-                else lstrcpyW(hint,i==5?L"Pixel Refresh  ↗":L"‹");
+                else lstrcpyW(hint,i==6?L"Pixel Refresh  ↗":L"‹");
             }
         } else {
             if (!i) on=automatic;
@@ -257,7 +258,7 @@ void draw(DRAWITEMSTRUCT& d) {
         }
         static const wchar_t* icons[]={L"\ue740\ue718\ue8bb\ue7f4\ue74b\ue74a\ue767\ue712\ue7c9\ue765",
             L"\ue7f4\ue823\ue768\ue708\ue946\ue73e\ue753\ue708",
-            L"\ue7e8\ue916\ue70f\ue72c\ue73f\ue769\ue7c9",L"\ue7c9\ue708\ue823\ue823\ue945\ue8a7\ue72b",L"\ue839\ue70e\ue767\ue7c9\ue74a\ue74b",L"\ue740\ue7c9\ue72c\ue72b"};
+            L"\ue7e8\ue916\ue70f\ue72c\ue73f\ue769\ue7c9",L"\ue7c9\ue708\ue823\ue823\ue945\ue7f4\ue8a7\ue72b",L"\ue839\ue70e\ue767\ue7c9\ue74a\ue74b",L"\ue740\ue7c9\ue72c\ue72b"};
         wchar_t glyph[]={icons[page][i],0};
         text(dc,symbol,accent,{px(11),0,px(37),r.bottom},glyph,DT_CENTER);
         r.left+=px(46);r.right-=px(15);
@@ -337,7 +338,11 @@ void command(int i) {
             guard::put(L"GuardKeepAwake",guard::keepAwake=!guard::keepAwake);
             guard::syncPower();
             break;
-        case 5:{
+        case 5:
+            guard::put(L"GuardNightDisplay",guard::nightDisplay=!guard::nightDisplay);
+            guard::syncNight();
+            break;
+        case 6:{
             PIDLIST_ABSOLUTE app=nullptr;
             bool opened=false;
             if(SUCCEEDED(SHParseDisplayName(L"shell:AppsFolder\\B9ECED6F.ASUSPCAssistant_qmba6cd70vzyy!App",nullptr,&app,0,nullptr))) {
@@ -352,7 +357,7 @@ void command(int i) {
             if(!opened) statusTip(L"MyASUS unavailable");
             break;
         }
-        case 6:page=1;build();return;
+        case 7:page=1;build();return;
     } else switch(i) {
         case 0:toggleStartup();break;
         case 1:slideMs=slideMs>=480?240:slideMs+120;guard::put(L"SlideMs",slideMs);break;
@@ -422,7 +427,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
             L"Choose a size and drag the marker along the taskbar."};
         text(dc,normal,muted,{px(26),px(126),px(524),px(165)},help[page]);
         if(page==1) text(dc,small,accent,{px(26),px(156),px(518),px(185)},guard::hotkey?L"Ctrl + Space   ·   Toggle ScreenGuard":L"Ctrl + Space is unavailable. Use the switch below.");
-        if(page==3) text(dc,small,accent,{px(26),px(156),px(518),px(185)},L"ASUS Pixel Refresh is controlled separately in MyASUS.");
+        if(page==3) text(dc,small,accent,{px(26),px(156),px(518),px(185)},L"Keep ASUS animations behind the black screen at night.");
         if(page==2 || page==4) {
             text(dc,small,accent,{px(26),px(156),px(518),px(185)},page==4?L"TASKBAR":L"STARTUP AND MOTION");
             int y=page==4?335:288;
@@ -438,7 +443,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
             text(dc,bold,ink,{px(x-24),px(434),px(x+24),px(474)},L"↓↑",DT_CENTER);
         }
         if(page==0)text(dc,small,accent,{px(26),px(156),px(518),px(185)},L"TITLE BAR AND SHORTCUTS");
-        text(dc,small,muted,{px(26),px(538),px(520),px(570)},page==5?L"If icons are in the way, Preme looks for a nearby gap.":page==4?L"Groups open in pairs. Scroll up again to maximize each, down to reverse.":page==0?L"Drag Minimize to a corner to park. Hover there to bring the window back.":page==3?L"Keeping the PC awake during blackout uses more battery.":page==1?L"Your apps stay open. Use Win + L to lock Windows.":L"Ctrl + Alt + 1 / 2 / 3 / 4    Park or return       Ctrl + Alt + 0    Return all");
+        text(dc,small,muted,{px(26),px(538),px(520),px(570)},page==5?L"If icons are in the way, Preme looks for a nearby gap.":page==4?L"Groups open in pairs. Scroll up again to maximize each, down to reverse.":page==0?L"Drag Minimize to a corner to park. Hover there to bring the window back.":page==3?L"Keeping the display awake uses more battery.":page==1?L"Your apps stay open. Use Win + L to lock Windows.":L"Ctrl + Alt + 1 / 2 / 3 / 4    Park or return       Ctrl + Alt + 0    Return all");
         RestoreDC(dc,saved);
         if(msg==WM_PAINT) EndPaint(h,&ps);
         return 0;

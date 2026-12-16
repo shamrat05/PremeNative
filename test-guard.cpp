@@ -126,7 +126,9 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
     desk::command(0);
     desk::command(1);
     if(!guard::motion || !guard::night)return 25;
-    pump(150);
+    SendDlgItemMessageW(desk::window,105,BM_CLICK,0,0);
+    if(!guard::nightDisplay || guard::displayHeld || guard::nightCover)return 94;
+    pump(180);
     if(!capture(desk::window,L"screens/night.png"))return 26;
     SendDlgItemMessageW(desk::window,104,BM_CLICK,0,0);
     if(guard::keepAwake || guard::powerRequest)return 59;
@@ -162,10 +164,10 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
     POINT pointerBefore{},pointerAfter{};
     if(!GetLastInputInfo(&inputBefore) || !GetCursorPos(&pointerBefore))return 69;
     guard::begin(true);
-    if(!guard::active || !guard::curtain || guard::powerRequest)return 20;
+    if(!guard::active || !guard::curtain || guard::powerRequest || guard::nightCover || guard::displayHeld)return 20;
     if(!guard::peekExcluded)return 61;
     for(int i=0;i<320 && !guard::fullSince;++i){guard::tickGuard();pump(10);}
-    if(guard::alpha<0.99)return 21;
+    if(guard::alpha<0.99 || guard::displayHeld || guard::nightCover)return 21;
     pump(150);
     if(!capture(guard::curtain,L"screens/blackout.png"))return 22;
     if(!guard::ownsPointer() || !hidden())return 53;
@@ -196,10 +198,22 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
     if(!guard::quiet() || guard::alpha<0.99 || guard::enterRegistered)return 29;
     HANDLE first=guard::powerRequest;
     guard::syncPower();
-    if(!first || guard::powerRequest!=first)return 62;
+    if(!first || guard::powerRequest!=first || !guard::nightCover || !guard::displayHeld || !guard::uncloaked)return 62;
+    // Cross both boundaries without changing the machine clock or waking.
+    SYSTEMTIME local{};GetLocalTime(&local);
+    guard::fromHour=(local.wHour+2)%24;guard::toHour=(local.wHour+3)%24;
+    guard::idle();
+    if(guard::nightCover || guard::displayHeld || guard::uncloaked || guard::powerRequest!=first)return 95;
+    guard::fromHour=guard::toHour;
+    guard::idle();
+    if(!guard::nightCover || !guard::displayHeld || guard::powerRequest!=first)return 96;
+    guard::nightDisplay=false;guard::syncNight();
+    if(guard::nightCover || guard::displayHeld || guard::uncloaked)return 97;
     guard::keepAwake=false;
     guard::syncPower();
     if(guard::powerRequest)return 63;
+    guard::nightDisplay=true;guard::syncNight();
+    if(!guard::powerRequest || !guard::displayHeld)return 98;
     guard::keepAwake=true;
     guard::syncPower();
     if(!guard::powerRequest)return 64;
@@ -218,7 +232,15 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
     if(!ahead())return 31;
     guard::idle();
     if(ahead())return 32;
+    // Reassert over a late fullscreen window without changing its visibility.
+    HWND focus=GetForegroundWindow();
+    SetWindowPos(other,HWND_TOPMOST,0,0,width,height,SWP_NOACTIVATE);
+    guard::foregroundCover(other);
+    pump(240);
+    if(ahead() || !IsWindowVisible(other) || GetForegroundWindow()!=focus)return 99;
     guard::night=false;
+    guard::idle();
+    if(guard::displayHeld || guard::nightCover || !guard::powerRequest)return 100;
     SetWindowPos(other,HWND_TOPMOST,width-280,height-52,280,52,SWP_NOACTIVATE);
     if(!ahead())return 57;
     guard::changed(nullptr,EVENT_OBJECT_SHOW,other,OBJID_WINDOW,CHILDID_SELF,0,0);
@@ -226,6 +248,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
     if(ahead() || !guard::ownsPointer() || !hidden())return 58;
     DestroyWindow(other);
     guard::night=true;
+    guard::idle();
     POINT p=guard::origin;
     p.x+=2;
     guard::movement(p,0);
@@ -238,7 +261,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
     guard::motion=true;
     guard::movement(p,0);
     guard::tickGuard();
-    if(guard::active || guard::powerRequest)return 35;
+    if(guard::active || guard::powerRequest || guard::displayHeld || guard::uncloaked)return 35;
     guard::keepAwake=false;
     guard::begin();
     if(!guard::active || guard::powerRequest)return 65;
@@ -248,10 +271,11 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
     if(!GetProcessHandleCount(GetCurrentProcess(),&before))return 66;
     for(int i=0;i<100;++i){
         guard::begin();
-        if(!guard::active || !guard::powerRequest)return 36;
+        guard::tickGuard();
+        if(!guard::active || !guard::powerRequest || !guard::displayHeld || !guard::uncloaked)return 36;
         SendMessageW(guard::curtain,WM_POINTERDOWN,0,0);
         guard::tickGuard();
-        if(guard::active || guard::curtain || guard::appearances || guard::orderChanges || guard::powerRequest)return 37;
+        if(guard::active || guard::curtain || guard::appearances || guard::orderChanges || guard::powerRequest || guard::uncloaked || guard::displayHeld)return 37;
     }
     if(!GetProcessHandleCount(GetCurrentProcess(),&after) || after>before+4)return 67;
     guard::begin();

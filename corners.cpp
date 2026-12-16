@@ -165,7 +165,9 @@ Target pinCandidate(HWND target=nullptr) {
     return {};
 }
 
+namespace guard {void foregroundCover(HWND);}
 void CALLBACK activated(HWINEVENTHOOK,DWORD,HWND h,LONG,LONG,DWORD,DWORD) {
+    guard::foregroundCover(h);
     Target app;
     if (app.capture(h,false,true)) lastPinApp=app;
     if (interval==parkedCheckMs && h)
@@ -1600,6 +1602,9 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         }
         return 0;
     case WM_INPUT: if (guard::active) guard::raw(l); else input(l); break;
+    case WM_TIMECHANGE:
+        if(guard::active){guard::syncNight();guard::cover();}
+        return 0;
     case WM_POWERBROADCAST:
         if (w==PBT_APMSUSPEND || w==PBT_APMRESUMEAUTOMATIC) guard::clear();
         return TRUE;

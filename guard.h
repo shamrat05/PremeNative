@@ -5,10 +5,18 @@ bool enabled,hotkey,guide,wakeLabel=true,active,waking,preview;
 HWND curtain;
 bool motion,night,keepAwake,peekExcluded;
 HANDLE powerRequest;
-// Only block automatic idle sleep. Let the panel power down and honor
-// lid close, manual sleep and the system's battery policy.
+bool nightDisplay,nightCover,displayHeld;
+HWINEVENTHOOK uncloaked;
+bool quiet();
 void syncPower() {
-    if(!active || preview || waking || !keepAwake) {
+    const bool real=active && !preview && !waking;
+    const bool display=real && nightCover;
+    if(powerRequest && displayHeld && !display) {
+        if(!PowerClearRequest(powerRequest,PowerRequestDisplayRequired))
+            diagnostic("ScreenGuard release display",GetLastError());
+        displayHeld=false;
+    }
+    if(!real || (!keepAwake && !display)) {
         if(powerRequest) {
             if(!PowerClearRequest(powerRequest,PowerRequestSystemRequired))
                 diagnostic("ScreenGuard release power",GetLastError());
@@ -17,23 +25,28 @@ void syncPower() {
         }
         return;
     }
-    if(powerRequest)return;
-    wchar_t reason[]=L"Keep work running during a ScreenGuard blackout";
-    REASON_CONTEXT context{};
-    context.Version=POWER_REQUEST_CONTEXT_VERSION;
-    context.Flags=POWER_REQUEST_CONTEXT_SIMPLE_STRING;
-    context.Reason.SimpleReasonString=reason;
-    HANDLE request=PowerCreateRequest(&context);
-    if(request==INVALID_HANDLE_VALUE || !request) {
-        diagnostic("ScreenGuard create power",GetLastError());
-        return;
+    if(!powerRequest) {
+        wchar_t reason[]=L"Keep work running during a ScreenGuard blackout";
+        REASON_CONTEXT context{};
+        context.Version=POWER_REQUEST_CONTEXT_VERSION;
+        context.Flags=POWER_REQUEST_CONTEXT_SIMPLE_STRING;
+        context.Reason.SimpleReasonString=reason;
+        HANDLE request=PowerCreateRequest(&context);
+        if(request==INVALID_HANDLE_VALUE || !request) {
+            diagnostic("ScreenGuard create power",GetLastError());
+            return;
+        }
+        if(!PowerSetRequest(request,PowerRequestSystemRequired)) {
+            diagnostic("ScreenGuard request power",GetLastError());
+            CloseHandle(request);
+            return;
+        }
+        powerRequest=request;
     }
-    if(!PowerSetRequest(request,PowerRequestSystemRequired)) {
-        diagnostic("ScreenGuard request power",GetLastError());
-        CloseHandle(request);
-        return;
+    if(display && !displayHeld) {
+        displayHeld=PowerSetRequest(powerRequest,PowerRequestDisplayRequired)!=FALSE;
+        if(!displayHeld)diagnostic("ScreenGuard request display",GetLastError());
     }
-    powerRequest=request;
 }
 DWORD fromHour=22,toHour=7;
 POINT origin{};
@@ -118,12 +131,22 @@ void CALLBACK changed(HWINEVENTHOOK,DWORD event,HWND h,LONG object,LONG child,DW
           !(event==EVENT_OBJECT_REORDER && h==GetDesktopWindow())))return;
     checkQueued=PostMessageW(curtain,checkCover,0,0)!=FALSE;
 }
+void foregroundCover(HWND h) {
+    if(!nightCover || !curtain || waking || !h || h==curtain)return;
+    changed(nullptr,EVENT_SYSTEM_FOREGROUND,h,OBJID_WINDOW,CHILDID_SELF,0,0);
+    // Some fullscreen surfaces become visible just after activation.
+    SetTimer(curtain,34,110,nullptr);
+}
 void cover() {
     if (!curtain || waking) return;
     RECT bounds{};
     if (!GetWindowRect(curtain,&bounds)) return;
-    HWND above=curtain;
-    for(int i=0;i<64 && (above=GetWindow(above,GW_HWNDPREV));++i) {
+    // The shell can have many invisible topmost windows. During quiet
+    // blackout check the very front first, even when it is far up the list.
+    HWND above=nightCover?GetTopWindow(nullptr):curtain;
+    for(int i=0;i<(nightCover?512:64);++i) {
+        if(!nightCover || i)above=GetWindow(above,nightCover?GW_HWNDNEXT:GW_HWNDPREV);
+        if(!above || above==curtain)break;
         RECT r{},overlap{};
         if (!IsWindowVisible(above) || IsIconic(above) || !GetWindowRect(above,&r) ||
             !IntersectRect(&overlap,&bounds,&r)) continue;
@@ -200,6 +223,22 @@ void input(bool on) {
     if (!on) { inputSettings();return; }
     if (!RegisterRawInputDevices(devices,2,sizeof(RAWINPUTDEVICE))) notify(L"Click to wake the screen.");
 }
+// Follow local time even if the same blackout crosses either boundary.
+// Only normal desktop windows are covered. No ASUS process or timer is changed.
+void syncNight() {
+    const bool desired=active && fullSince && !waking && !preview && nightDisplay && quiet();
+    if(desired==nightCover)return;
+    nightCover=desired;
+    if(uncloaked){UnhookWinEvent(uncloaked);uncloaked=nullptr;}
+    if(nightCover) {
+        uncloaked=SetWinEventHook(EVENT_OBJECT_UNCLOAKED,EVENT_OBJECT_UNCLOAKED,nullptr,changed,
+            0,0,WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
+        stopPrompt();
+        arrows(false);
+        if(curtain)InvalidateRect(curtain,nullptr,FALSE);
+    }
+    syncPower();
+}
 void clear() {
     KillTimer(host,21);
     if(appearances)UnhookWinEvent(appearances);
@@ -217,6 +256,7 @@ void clear() {
     curtain=nullptr;
     if (active) input(false);
     active=waking=preview=false;
+    syncNight();
     if(!testing && !benchmark)task::refresh();
     syncPower();
     stopPrompt();
@@ -240,6 +280,7 @@ void wake() {
     arrows(false);
     stopPrompt();
     waking=true;
+    syncNight();
     syncPower();
     began=GetTickCount64();
     startAlpha=alpha;
@@ -321,7 +362,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
     }
     if (msg==WM_TIMER && w==33) {
         if (preview && GetTickCount64()-began>6500) clear();
-        else cover();
+        else {syncNight();cover();}
         return 0;
     }
     if (msg==WM_CLOSE) {clear();return 0;}
@@ -411,6 +452,7 @@ void tickGuard() {
         if (show) statusTip(L"ScreenGuard awake");
     } else {
         fullSince=now;
+        syncNight();
         cover();
         endShellHover(false); // a pending thumbnail may have opened during the fade
         if (quiet()) {KillTimer(host,21);InvalidateRect(curtain,nullptr,FALSE);return;}
@@ -423,7 +465,7 @@ void idle() {
     static bool wasQuiet=false;
     bool nowQuiet=quiet();
     if(wasQuiet!=nowQuiet) {wasQuiet=nowQuiet;queueTray();}
-    if (active) {if(!preview)cover();return;}
+    if (active) {syncNight();if(!preview)cover();return;}
     if (!enabled || inMenu || GetTickCount64()<quietUntil) return;
     LASTINPUTINFO inputInfo{sizeof(LASTINPUTINFO),0};
     if (GetLastInputInfo(&inputInfo) && DWORD(GetTickCount()-inputInfo.dwTime)>=delay*1000) begin();
@@ -445,6 +487,7 @@ void startup() {
     keepAwake=get(L"GuardKeepAwake",0)!=0;
     motion=get(L"GuardMotion",0)!=0;
     night=get(L"GuardNight",0)!=0;
+    nightDisplay=get(L"GuardNightDisplay",0)!=0;
     fromHour=get(L"NightStart",22);
     toHour=get(L"NightEnd",7);
     if(fromHour>=24) fromHour=22;

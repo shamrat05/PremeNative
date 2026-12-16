@@ -98,7 +98,9 @@ Open **ScreenGuard** and choose **Preview blackout**. The preview returns automa
 
 Open **ScreenGuard → Wake and quiet hours**. Turn on **Quiet hours** and click the start and end times to change them. Equal times cover the whole day. ScreenGuard must be enabled for automatic blackout.
 
-Quiet hours hide the clock and tips during blackout. They leave ASUS OLED Care running. ScreenGuard dismisses taskbar previews, including grouped windows, and hides the pointer during blackout. A popup may briefly appear before Windows moves it behind ScreenGuard. Windows controls the lock screen and security prompts.
+Quiet hours hide the clock and tips during blackout. To keep a late screen saver behind the black screen, also turn on **Keep display black during quiet hours**. For example, set Start to 22:00 and End to 11:00. The extra protection starts once the screen is fully black. It ends when you wake ScreenGuard or the scheduled hours end, even during one long blackout.
+
+This option keeps the display and PC awake while active, which uses more battery. It leaves ASUS OLED Care enabled. It can cover normal desktop windows, but a protected system surface or an exclusive display mode may still appear. Preview does not request power. ScreenGuard dismisses taskbar previews, including grouped windows, and hides the pointer during blackout. A popup may briefly appear before Windows moves it behind ScreenGuard. Windows controls the lock screen and security prompts.
 
 On supported ASUS laptops, use **Open MyASUS → Device Settings → ASUS OLED Care** to change **Pixel Refresh** itself. ScreenGuard leaves the ASUS settings alone. [ASUS OLED Care guide](https://www.asus.com/uk/support/faq/1045651/)
 
@@ -106,7 +108,7 @@ On supported ASUS laptops, use **Open MyASUS → Device Settings → ASUS OLED C
 
 ### Can I leave a download running while the screen is black?
 
-Open **ScreenGuard → Wake and quiet hours** and turn on **Keep PC awake on AC and battery**. It starts off to save battery. During a manual or idle blackout, Preme asks Windows to keep the computer running. The display can still power down. The request ends when you wake the screen or turn the switch off. The short preview leaves sleep settings alone.
+Open **ScreenGuard → Wake and quiet hours** and turn on **Keep PC awake on AC and battery**. It starts off to save battery. During a manual or idle blackout, Preme asks Windows to keep the computer running. The display can still power down unless the extra quiet-hours protection is active. The request ends when you wake the screen or turn the switch off. The short preview leaves sleep settings alone.
 
 The switch uses more battery. Closing the lid or choosing Sleep still follows your Windows settings. [Modern Standby can limit this request on battery](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-powersetrequest). An app can also pause its own work when covered.
 
