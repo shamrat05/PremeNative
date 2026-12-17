@@ -1,6 +1,6 @@
 #pragma once
 // Keep in step with PremeNative.rc. Used when the version resource is absent.
-#define PREME_VERSION "2.8.1"
+#define PREME_VERSION "2.8.2"
 // Per-user diagnostics contain only fixed operation names, timestamps and codes.
 void diagnostic(const char* operation,DWORD error=0) {
     wchar_t dir[MAX_PATH]{},file[MAX_PATH]{},old[MAX_PATH]{};

@@ -148,6 +148,21 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
         // Clicking never leaves a focus ring; keyboard cues start hidden.
         if(!(SendMessageW(desk::window,WM_QUERYUISTATE,0,0)&UISF_HIDEFOCUS))return 124;
     }
+    // A tab still fading out when another tab is clicked must finish its
+    // fade, not freeze half-lit while the page is rebuilt.
+    if(!reducedMotion) {
+        int k=desk::glowIndex(13);
+        desk::glow(13,true);
+        desk::glow(13,false);
+        if(!desk::glows[k].at)return 127;
+        int back=desk::page;
+        SendDlgItemMessageW(desk::window,14,BM_CLICK,0,0);
+        pump(400);
+        if(desk::glows[k].at)return 128;
+        for(int i=0;i<9;++i)if(desk::nav[i]==back){SendDlgItemMessageW(desk::window,10+i,BM_CLICK,0,0);break;}
+        pump(100);
+        if(desk::page!=back)return 129;
+    }
     // About shows the version and links; the update button never downloads.
     {
         POINT here{};

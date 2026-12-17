@@ -251,7 +251,9 @@ void populateTimes() {
     RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
 }
 void build() {
-    KillTimer(window,86);
+    // Keep timer 86 running: a tab the pointer just crossed may still be
+    // fading out, and stopping it here froze that tab half-lit after a click.
+    // The timer stops itself once every fade has settled.
     for(auto& s:states)s={};
     for(int k=9;k<24;++k)glows[k]={};
     bool shown=IsWindowVisible(window);
