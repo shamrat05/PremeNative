@@ -352,7 +352,8 @@ void toggleShield(bool announce=true) {
     quietUntil=GetTickCount64()+delay*1000ULL;
     announceAfterWake=announce && active;
     if (announce && !active) {
-        if(enabled && !pace::mode) arrows(true);
+        // ← and → adjust the delay only while the label explains them.
+        if(enabled && !pace::mode && pointerTips) arrows(true);
         showState();
     }
     refresh();
@@ -366,38 +367,80 @@ void cycleKey(int delta) {
     pace::step(delta);
     arrows(false);
 }
-void render(HDC dc,RECT area,bool tip,ULONGLONG seconds) {
+// The blackout card stays dim for dark rooms and drifts a few pixels each
+// second so nothing is held on one spot of an OLED panel.
+void render(HDC dc,RECT area,bool tip,ULONGLONG seconds,int dpi) {
     SYSTEMTIME time{};
     GetLocalTime(&time);
     SYSTEM_POWER_STATUS power{};
-    wchar_t clock[32]{},line[128]{},value[48]{};
+    wchar_t clock[32]{},date[64]{},value[48]{},idleText[64]{},batteryText[48]{};
     GetTimeFormatW(LOCALE_USER_DEFAULT,TIME_NOSECONDS,&time,nullptr,clock,32);
+    GetDateFormatW(LOCALE_USER_DEFAULT,DATE_LONGDATE,&time,nullptr,date,64);
     delayText(value);
-    if (GetSystemPowerStatus(&power) && power.BatteryLifePercent<=100)
-        swprintf_s(line,L"%u%% battery    ·    %s idle",power.BatteryLifePercent,value);
-    else swprintf_s(line,L"ScreenGuard    ·    %s idle",value);
-    int x=(area.right+area.left)/2+int(seconds%9)*2-8;
-    int y=(area.bottom+area.top)/2+int(seconds%5)*2-4;
+    swprintf_s(idleText,L"%s idle",value);
+    bool battery=GetSystemPowerStatus(&power) && power.BatteryLifePercent<=100;
+    bool charging=battery && power.ACLineStatus==1;
+    if(battery)swprintf_s(batteryText,charging?L"%u%%  ·  Charging":L"%u%%",power.BatteryLifePercent);
+    auto u=[&](int n){return MulDiv(n,dpi,96);};
+    int x=(area.right+area.left)/2+u(int(seconds%9)*2-8);
+    int y=(area.bottom+area.top)/2+u(int(seconds%5)*2-4);
     int save=SaveDC(dc);
     SetBkMode(dc,TRANSPARENT);
-    auto draw=[&](int dy,int size,COLORREF color,const wchar_t* text) {
-        HFONT font=CreateFontW(-size,0,0,0,size>30?FW_LIGHT:FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,
-            ANTIALIASED_QUALITY,0,L"Segoe UI");
-        auto old=SelectObject(dc,font);
-        RECT r{x-400,y+dy,x+400,y+dy+size+16};
-        SetTextColor(dc,color);
-        DrawTextW(dc,text,-1,&r,DT_CENTER|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX);
-        SelectObject(dc,old);
-        DeleteObject(font);
+    auto font=[&](int size,int weight,bool icon=false,const wchar_t* face=L"Segoe UI") {
+        return CreateFontW(-u(size),0,0,0,weight,0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,icon?iconFace():face);
     };
-    draw(-95,64,RGB(129,145,151),clock);
-    draw(-8,19,RGB(117,152,146),line);
+    auto put=[&](RECT r,const wchar_t* text,HFONT f,COLORREF color,UINT align=DT_CENTER) {
+        SelectObject(dc,f);SetTextColor(dc,color);
+        DrawTextW(dc,text,-1,&r,align|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX);
+    };
+    auto width=[&](const wchar_t* text,HFONT f) {
+        SelectObject(dc,f);SIZE s{};GetTextExtentPoint32W(dc,text,lstrlenW(text),&s);return int(s.cx);
+    };
+    HFONT big=font(104,FW_LIGHT,false,L"Segoe UI Light"),line=font(19,FW_NORMAL),chipFont=font(15,FW_SEMIBOLD),
+          icons=font(15,FW_NORMAL,true),tipFont=font(15,FW_NORMAL),keyFont=font(13,FW_SEMIBOLD);
+    constexpr COLORREF soft=RGB(214,220,236),dim=RGB(124,134,160),chipInk=RGB(176,184,206),glyph=RGB(132,152,226);
+    put({x-u(500),y-u(150),x+u(500),y-u(20)},clock,big,soft);
+    put({x-u(500),y-u(22),x+u(500),y+u(8)},date,line,dim);
+    // Status chips: battery (when present) and the current idle delay.
+    struct Chip { const wchar_t* icon; const wchar_t* text; } chips[2];
+    int n=0;
+    static const wchar_t* levels[]={L"\ue850",L"\ue851",L"\ue852",L"\ue853",L"\ue854",L"\ue855",L"\ue856",L"\ue857",L"\ue858",L"\ue859",L"\ue85a"};
+    if(battery)chips[n++]={charging?L"\ue945":levels[power.BatteryLifePercent/10],batteryText};
+    chips[n++]={L"\ue916",idleText};
+    int widths[2]{},total=0,gap=u(10);
+    for(int i=0;i<n;++i){widths[i]=u(56)+width(chips[i].text,chipFont);total+=widths[i]+(i?gap:0);}
+    int left=x-total/2,top=y+u(28),bottom=top+u(36);
+    for(int i=0;i<n;++i) {
+        RECT chip{left,top,left+widths[i],bottom};
+        shape(dc,chip,RGB(16,18,26),u(36),255,RGB(38,42,56));
+        put({chip.left+u(12),top,chip.left+u(34),bottom},chips[i].icon,icons,glyph);
+        put({chip.left+u(36),top,chip.right-u(14),bottom},chips[i].text,chipFont,chipInk,DT_LEFT);
+        left=chip.right+gap;
+    }
+    // Tips with drawn keycaps, centred as one line each.
+    auto tipLine=[&](int ty,const wchar_t* const* keys,int keyCount,const wchar_t* text,COLORREF ink) {
+        int keyW=u(30),spacing=u(6),textW=width(text,tipFont);
+        int lineW=keyCount*(keyW+spacing)+(keyCount?u(6):0)+textW;
+        int lx=x-lineW/2;
+        for(int k=0;k<keyCount;++k) {
+            int kw=lstrlenW(keys[k])>1?width(keys[k],keyFont)+u(18):keyW;
+            RECT cap{lx,ty,lx+kw,ty+u(26)};
+            shape(dc,cap,RGB(22,24,34),u(8),255,RGB(58,64,86));
+            put(cap,keys[k],keyFont,RGB(200,206,226));
+            lx=cap.right+spacing;
+        }
+        if(keyCount)lx+=u(6);
+        put({lx,ty,lx+textW+u(4),ty+u(26)},text,tipFont,ink,DT_LEFT);
+    };
     if (tip) {
-        draw(55,17,RGB(126,134,144),motion?L"Move, tap or click to return":L"Tap or click to return");
-        if (enterRegistered) draw(95,17,RGB(104,176,155),L"Press Enter to never show these tips again");
-        if (keysUntil) draw(132,15,RGB(126,134,144),L"←  →   Adjust idle delay");
+        tipLine(y+u(96),nullptr,0,motion?L"Move, tap or click to return":L"Tap or click to return",dim);
+        static const wchar_t* enter[]={L"Enter"};
+        static const wchar_t* sides[]={L"←",L"→"};
+        if (enterRegistered) tipLine(y+u(134),enter,1,L"Never show these tips again",RGB(104,176,155));
+        if (keysUntil) tipLine(y+u(172),sides,2,L"Adjust idle delay",dim);
     }
     RestoreDC(dc,save);
+    for(HFONT f:{big,line,chipFont,icons,tipFont,keyFont})DeleteObject(f);
 }
 LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
     if (msg==checkCover) {checkQueued=false;cover();return 0;}
@@ -434,7 +477,22 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
                 OffsetRect(&r,-GetSystemMetrics(SM_XVIRTUALSCREEN),-GetSystemMetrics(SM_YVIRTUALSCREEN));
                 if(tips<10 && !enterRegistered)
                     enterRegistered=RegisterHotKey(host,62,MOD_NOREPEAT,VK_RETURN)!=FALSE;
-                render(dc,r,tips<10,age/1000);
+                // Paint the text block off screen first so the 2 Hz refresh never flickers.
+                int dpi=GetDpiForWindow(h);
+                int cx=(r.left+r.right)/2,cy=(r.top+r.bottom)/2;
+                RECT block{cx-MulDiv(560,dpi,96),cy-MulDiv(170,dpi,96),cx+MulDiv(560,dpi,96),cy+MulDiv(215,dpi,96)};
+                HDC mem=CreateCompatibleDC(dc);
+                HBITMAP bmp=mem?CreateCompatibleBitmap(dc,block.right-block.left,block.bottom-block.top):nullptr;
+                if(bmp) {
+                    auto old=SelectObject(mem,bmp);
+                    RECT all{0,0,block.right-block.left,block.bottom-block.top};
+                    FillRect(mem,&all,static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+                    RECT shifted=r;OffsetRect(&shifted,-block.left,-block.top);
+                    render(mem,shifted,tips<10,age/1000,dpi);
+                    BitBlt(dc,block.left,block.top,all.right,all.bottom,mem,0,0,SRCCOPY);
+                    SelectObject(mem,old);DeleteObject(bmp);
+                } else render(dc,r,tips<10,age/1000,dpi);
+                if(mem)DeleteDC(mem);
             }
         } else if(!enterHeld) stopPrompt();
         EndPaint(h,&ps);
@@ -602,6 +660,6 @@ void startup() {
     hotkey=RegisterHotKey(host,59,MOD_CONTROL|MOD_NOREPEAT,VK_SPACE);
     quietUntil=GetTickCount64()+delay*1000ULL;
     if(enabled && !startIdleTimer()){enabled=false;KillTimer(host,27);}
-    if (guide && hotkey) statusTip(L"Ctrl+Space   ·   ScreenGuard");
+    if (guide && hotkey) statusTip(L"Ctrl+Space   ·   ScreenGuard",true);
 }
 }

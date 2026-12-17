@@ -39,6 +39,10 @@ Each corner holds one window. Dropping a second window there returns the first o
 
 Hold still on an empty part of the title bar for about half a second. Some apps draw their own title bars and take closer to a second to recognize the hold. A small label confirms when Windows has applied the change. On a busy window you may see **Pinning…** briefly before **Always on top**. Hold again to unpin. A drag cancels the hold.
 
+**Which version do I have?** Open **About** in Settings. It shows the installed version. **Check for updates** opens the GitHub release page, where you can download the newest PremeNative.exe. Preme never downloads or installs updates by itself.
+
+**Prefer no labels near the pointer?** Turn off **General → Status labels near the pointer**, or **Status labels** in the tray menu. Confirmations such as **ScreenGuard · On**, **Always on top** and Pace changes stay hidden. Errors such as **Pin unavailable** still appear. With labels off, Ctrl + Space no longer takes over the ← and → keys to adjust the idle delay.
+
 Pin a second window and Preme releases the first one. This applies to pins made by Preme in the current session.
 
 **No room on the title bar?** Select the window, then hold the Preme icon in the notification area for half a second. This works even if the app has no title bar or Minimize button. A quick click still opens Settings. Right-click the icon to see which app the Pin or Unpin command will affect.
@@ -231,7 +235,7 @@ $run.ExitCode
 
 Exit code 0 indicates success. Use `--test` for one round or `--soak` for 250. The tests create temporary windows and exercise pinning, slot replacement, positioning and saved origin recovery. They check sustained GDI and USER growth and skip animations. Use `--benchmark` and `--benchmark-parked` for short samples without live gesture hooks.
 
-Run `./test-install.ps1` to test updates and rollback in an isolated folder. Compile the separate test sources with the compiler and library flags from build.ps1. Build test-touchpad.cpp as a console program with `-DUNICODE` in place of `-municode -mwindows`. It checks simulated movement and can exercise a connected precision touchpad’s hybrid report format. Add `-lgdiplus` for test-guard.cpp. Run it in an unlocked session to exercise the interface, repeat the ScreenGuard switch 100 times, verify status dismissal with settings open, check power requests over 100 blackout and wake cycles, save screenshots and briefly fade the display. Name the rules test `preme-rules.exe`. Run test-pace.cpp to check the picker, custom input, timer delivery and cleanup. Run the controls test visibly with both wheel actions and middle close enabled.
+Run `./test-install.ps1` to test updates and rollback in an isolated folder. Compile the separate test sources with the compiler and library flags from build.ps1. Build test-touchpad.cpp as a console program with `-DUNICODE` in place of `-municode -mwindows`. It checks simulated movement and can exercise a connected precision touchpad’s hybrid report format. Run it in an unlocked session to exercise the interface, repeat the ScreenGuard switch 100 times, verify status dismissal with settings open, check power requests over 100 blackout and wake cycles, save screenshots and briefly fade the display. Name the rules test `preme-rules.exe`. Run test-pace.cpp to check the picker, custom input, timer delivery and cleanup. Run the controls test visibly with both wheel actions and middle close enabled.
 
 For Windows Terminal, open a disposable window with the fixed title `PremeParkingFixture`, then pass its decimal HWND and `--terminal --throws` to the ChatGPT test executable. The optional ChatGPT test takes a restored ChatGPT window’s decimal HWND and `--throws` or `--hold`. Empty all four slots first. These tests move the pointer and send real input. Leave the mouse alone until they finish.
 

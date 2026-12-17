@@ -87,6 +87,15 @@ DWORD WINAPI measure(void*) {
     if(!PostMessageW(owner,measured,0,0))InterlockedExchange(&collecting,0);
     return 0;
 }
+// The last 40 one-second samples draw a soft activity graph behind the numbers.
+constexpr int historySize=40;
+double history[2][historySize];
+int historyCount,historyHead;
+void remember(double down,double up) {
+    history[0][historyHead]=down;history[1][historyHead]=up;
+    historyHead=(historyHead+1)%historySize;
+    if(historyCount<historySize)++historyCount;
+}
 void sample();
 void acceptRates() {
     if(InterlockedCompareExchange(&collecting,0,2)!=2)return;
@@ -95,7 +104,8 @@ void acceptRates() {
     double down=rates.down,up=rates.up;
     bool first=!rates.count;
     rates.sample(reading.next,reading.n,reading.stamp);
-    if(first || down!=rates.down || up!=rates.up)InvalidateRect(badge,nullptr,FALSE);
+    if(rates.count)remember(rates.down,rates.up);
+    if(first || down!=rates.down || up!=rates.up || historyCount>1)InvalidateRect(badge,nullptr,FALSE);
 }
 void formatSpeed(wchar_t (&value)[40],double speed) {
     const wchar_t* fmt=speed>=100?L"%.0f MB/s":speed>=1 || speed==0?L"%.2f MB/s":
@@ -113,19 +123,51 @@ LRESULT CALLBACK draw(HWND h,UINT m,WPARAM w,LPARAM l) {
     HDC dc=CreateCompatibleDC(out);
     auto bmp=CreateCompatibleBitmap(out,r.right,r.bottom);
     auto old=SelectObject(dc,bmp);
-    SetDCBrushColor(dc,light?RGB(247,249,255):RGB(21,24,34));
+    // Neutral surfaces that sit naturally on the Windows 11 taskbar.
+    COLORREF surface=light?RGB(246,247,250):RGB(32,33,40);
+    SetDCBrushColor(dc,surface);
     FillRect(dc,&r,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+    const COLORREF tones[2]={light?RGB(34,72,214):RGB(150,180,255),light?RGB(0,122,104):RGB(104,222,192)};
+    // Activity graph: download as a soft area, upload as a thin line.
+    if(historyCount>1 && smooth()) {
+        double peak=0;
+        for(int k=0;k<2;++k)for(int i=0;i<historyCount;++i)if(history[k][i]>peak)peak=history[k][i];
+        if(peak>0) {
+            Gdiplus::Graphics g(dc);
+            g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+            Gdiplus::REAL bottom=Gdiplus::REAL(r.bottom-1),span=Gdiplus::REAL(r.bottom)*0.78f;
+            Gdiplus::REAL stepX=Gdiplus::REAL(r.right)/(historySize-1);
+            for(int k=0;k<2;++k) {
+                Gdiplus::PointF pts[historySize+2];
+                int n=0;
+                int start=historySize-historyCount;
+                for(int i=0;i<historyCount;++i) {
+                    int at=(historyHead-historyCount+i+historySize)%historySize;
+                    pts[n++]={stepX*(start+i),bottom-Gdiplus::REAL(history[k][at]/peak)*span};
+                }
+                COLORREF c=tones[k];
+                if(!k) {
+                    pts[n]={pts[n-1].X,bottom+1};pts[n+1]={pts[0].X,bottom+1};
+                    Gdiplus::SolidBrush fill(Gdiplus::Color(light?40:46,GetRValue(c),GetGValue(c),GetBValue(c)));
+                    g.FillPolygon(&fill,pts,n+2);
+                }
+                Gdiplus::Pen pen(Gdiplus::Color(k?150:110,GetRValue(c),GetGValue(c),GetBValue(c)),1.2f);
+                g.DrawLines(&pen,pts,n);
+            }
+        }
+    }
     SetBkMode(dc,TRANSPARENT);
     int line=r.bottom/2;
     auto face=[](int height,int weight){
         return CreateFontW(-height,0,0,0,weight,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
     };
     wchar_t values[2][40]{};
-    auto unitFont=face(line*3/5,FW_MEDIUM);
+    auto unitFont=face(line*11/20,FW_SEMIBOLD);
+    auto arrows=CreateFontW(-(line*3/5),0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,iconFace());
     auto prev=SelectObject(dc,unitFont);
     SIZE unit{};
     GetTextExtentPoint32W(dc,L"MB/s",4,&unit);
-    int end=r.right-line/5-unit.cx, right=end-line/6, left=line*4/5;
+    int end=r.right-line/4-unit.cx, right=end-line/5, left=line;
     auto font=face(line*3/4,FW_SEMIBOLD);
     SelectObject(dc,font);
     int widest=0;
@@ -144,28 +186,24 @@ LRESULT CALLBACK draw(HWND h,UINT m,WPARAM w,LPARAM l) {
     for(int i=0;i<2;++i) {
         RECT row{left,i*line,right,(i+1)*line};
         constexpr UINT flags=DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX;
-        int x=line*2/5,y=i*line+line/2,d=(i?-1:1)*line/4;
-        auto color=light?(i?RGB(0,102,91):RGB(34,61,194)):(i?RGB(111,226,197):RGB(155,183,255));
-        HPEN pen=CreatePen(PS_SOLID,(line+7)/14,color);
-        auto before=SelectObject(dc,pen);
-        MoveToEx(dc,x,y-d,nullptr);LineTo(dc,x,y+d);
-        MoveToEx(dc,x-abs(d)*2/3,y+d/3,nullptr);LineTo(dc,x,y+d);LineTo(dc,x+abs(d)*2/3,y+d/3);
-        SelectObject(dc,before);DeleteObject(pen);
+        RECT glyph{line/5,i*line,line/5+line*3/4,(i+1)*line};
+        SelectObject(dc,arrows);
+        SetTextColor(dc,tones[i]);
+        DrawTextW(dc,i?L"\ue74a":L"\ue74b",1,&glyph,flags|DT_CENTER);
         SelectObject(dc,font);
-        SetTextColor(dc,light?RGB(11,15,26):RGB(251,252,255));
+        SetTextColor(dc,light?RGB(14,17,28):RGB(246,248,255));
         DrawTextW(dc,values[i],-1,&row,flags|DT_RIGHT);
         row.left=end;row.right=r.right;
         SelectObject(dc,unitFont);
-        SetTextColor(dc,light?RGB(66,71,90):RGB(191,199,220));
+        SetTextColor(dc,light?RGB(88,94,114):RGB(158,166,190));
         DrawTextW(dc,L"MB/s",-1,&row,flags);
     }
-    SelectObject(dc,prev);DeleteObject(font);DeleteObject(unitFont);
+    SelectObject(dc,prev);DeleteObject(font);DeleteObject(unitFont);DeleteObject(arrows);
     BitBlt(out,0,0,r.right,r.bottom,dc,0,0,SRCCOPY);
     SelectObject(dc,old);DeleteObject(bmp);DeleteDC(dc);
     if(m==WM_PAINT)EndPaint(h,&ps);
     return 0;
-}
-// Explorer can publish a tray icon before its taskbar and UI Automation
+}// Explorer can publish a tray icon before its taskbar and UI Automation
 // tree are ready. Retry failed placement only, never poll a healthy meter.
 unsigned retryCount;
 void retry() {

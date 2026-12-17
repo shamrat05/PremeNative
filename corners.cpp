@@ -22,6 +22,7 @@ extern "C" {
 #include <uiautomation.h>
 #include <propkey.h>
 #include <appmodel.h>
+#include <gdiplus.h>
 
 namespace {
 #include "diagnostics.h"
@@ -418,7 +419,7 @@ void tick() {
             if (w>a.right-a.left) s.shown.x=a.left;
             if(!fitCorner(s,w,height)) {
                 releaseSlot(s);
-                if(!testing && !benchmark)statusTip(L"Try an outside corner");
+                if(!testing && !benchmark)statusTip(L"Try an outside corner",true);
                 continue;
             }
             s.hoverRect={i&1?x:b.left,i&2?y:b.top,
@@ -684,7 +685,7 @@ void verifyPin() {
                 SetWindowPos(feedback,HWND_TOPMOST,0,0,0,0,SWP_NOACTIVATE|SWP_NOSIZE|SWP_NOMOVE);
                 InvalidateRect(feedback,nullptr,FALSE);
                 }
-            } else statusTip(label);
+            } else statusTip(label,!changed);
         }
     } else if (pendingPinTip && pendingPinTip==feedback) dismissTip();
     pendingPinTip=nullptr;
@@ -729,13 +730,13 @@ void startPin(Target app,bool desired,bool fromTray) {
         if(testing || error!=ERROR_ACCESS_DENIED) {
             pinTarget={};
             queuedPin={};
-            if(!testing)statusTip(L"Pin unavailable");
+            if(!testing)statusTip(L"Pin unavailable",true);
             return;
         }
         pinTarget={};
         if (!fromTray || IsUserAnAdmin()) {
             queuedPin={};
-            statusTip(fromTray?L"Pin unavailable":L"Use Preme’s tray menu to pin");
+            statusTip(fromTray?L"Pin unavailable":L"Use Preme’s tray menu to pin",true);
             return;
         }
         if (InterlockedCompareExchange(&pinBusy,1,0))return;
@@ -743,7 +744,7 @@ void startPin(Target app,bool desired,bool fromTray) {
         if(!QueueUserWorkItem(elevatedPin,nullptr,WT_EXECUTEDEFAULT)) {
             queuedPin={};
             InterlockedExchange(&pinBusy,0);
-            statusTip(L"Pin unavailable");
+            statusTip(L"Pin unavailable",true);
         }
         return;
     }
@@ -952,6 +953,9 @@ LRESULT CALLBACK panelProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         DeleteObject(bodyFont);
         DeleteObject(headingFont);
         panel=nullptr;
+        // A taskbar Close can destroy the prompt inside GetMessageW. Wake the
+        // prompt loop so it sees the closed panel instead of waiting forever.
+        if(promptText)PostMessageW(nullptr,WM_NULL,0,0);
         return 0;
     }
     return DefWindowProcW(h,msg,w,l);
@@ -1354,7 +1358,7 @@ void paintRow(DRAWITEMSTRUCT& d) {
     if(menuIcons) {
         wchar_t icon=row.id==9?L'\ue713':row.id==8?L'\ue718':
             row.id==45?L'\ue7f4':row.id==46?L'\ue708':row.id==5?L'\ue73f':
-            row.id==6?L'\ue769':row.id==7?L'\ue7e8':row.id==47?L'\ue839':
+            row.id==6?L'\ue769':row.id==7?L'\ue7e8':row.id==47?L'\ue839':row.id==48?L'\ue946':
             row.nested?L'\ue737':row.id<5?L'\ue740':0;
         SelectObject(d.hDC,menuIcons);
         if(icon)DrawTextW(d.hDC,&icon,1,&r,flags);
@@ -1362,7 +1366,7 @@ void paintRow(DRAWITEMSTRUCT& d) {
     }
     // Windows paints the submenu arrow after WM_DRAWITEM.
     r.left+=units(27);
-    if(row.id==45 || row.id==47 || row.id==6)
+    if(row.id==45 || row.id==47 || row.id==48 || row.id==6)
         DrawTextW(d.hDC,row.checked?L"On":L"Off",-1,&r,flags|DT_RIGHT);
     int n=0;
     while (row.text[n] && row.text[n]!=L'\t') ++n;
@@ -1409,6 +1413,7 @@ void menu(HWND target) {
     AppendMenuW(m,guard::enabled?MF_CHECKED:MF_STRING,45,guard::pace::mode?L"Pace":L"ScreenGuard");
     AppendMenuW(m,MF_STRING,46,L"Black out now");
     AppendMenuW(m,task::meter?MF_CHECKED:MF_STRING,47,L"Network speed");
+    AppendMenuW(m,pointerTips?MF_CHECKED:MF_STRING,48,L"Status labels");
     AppendMenuW(m,MF_SEPARATOR,0,nullptr);
     AppendMenuW(m,paused?MF_CHECKED:MF_STRING,6,L"Pause gestures");
     AppendMenuW(m,MF_STRING,7,L"Restore all and exit");
@@ -1418,7 +1423,7 @@ void menu(HWND target) {
     menuDpi=GetDpiForWindow(host);
     menuColor=CreateSolidBrush(RGB(25,28,39));
     menuFont=CreateFontW(-units(15),0,0,0,FW_MEDIUM,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
-    menuIcons=CreateFontW(-units(16),0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe Fluent Icons");
+    menuIcons=CreateFontW(-units(16),0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,iconFace());
     styleMenu(m);
     SetForegroundWindow(host);
     int id = TrackPopupMenu(m,TPM_RETURNCMD|TPM_RIGHTBUTTON|TPM_NOANIMATION,p.x,p.y,0,host,nullptr);
@@ -1441,6 +1446,7 @@ void menu(HWND target) {
     if (id == 45) {guard::toggleShield();return;}
     if (id == 46) guard::begin();
     if (id == 47) {guard::put(L"TrafficMeter",task::meter=!task::meter);task::setup();}
+    if (id == 48) desk::togglePointerTips();
     if (id == 43) editRules();
     if (id == 44) loadRules();
     if (id>=40 && id<=42) {
@@ -1464,7 +1470,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
                 bool(GetWindowLongPtrW(pinJob.app.hwnd,GWL_EXSTYLE)&WS_EX_TOPMOST)==pinJob.desired;
             if(!ok && w!=ERROR_CANCELLED)diagnostic("pin elevated window",DWORD(w));
             if(!guard::active && !(ok && queuedPin.valid()))statusTip(ok?(pinJob.desired?L"Always on top":L"Unpinned"):
-                w==ERROR_CANCELLED?L"Pin cancelled":L"Pin unavailable");
+                w==ERROR_CANCELLED?L"Pin cancelled":L"Pin unavailable",!ok);
             finishPin(pinJob.app,pinJob.desired,ok);
         }
         return 0;
@@ -1746,6 +1752,15 @@ int selfTest(HINSTANCE inst) {
     if (!GetClassLongPtrW(ui,GCLP_HICON) || !SendMessageW(ui,WM_GETICON,ICON_SMALL,0))return 93;
     DestroyWindow(ui);
     promptText=nullptr;
+    // Status labels off: confirmations are suppressed, errors still appear.
+    pointerTips=false;
+    statusTip(L"ScreenGuard · On");
+    bool leaked=feedback!=nullptr;
+    statusTip(L"Pin unavailable",true);
+    bool shown=feedback!=nullptr;
+    dismissTip();
+    pointerTips=true;
+    if (leaked || !shown || feedback || !iconFace()) return 97;
     Binding key{};
     if (!chord(L"Ctrl+Shift+F9",key) || key.key!=VK_F9 || key.mods!=(MOD_CONTROL|MOD_SHIFT) ||
         chord(L"Ctrl+Unknown",key)) return 85;
@@ -1909,7 +1924,18 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int) {
     if (lstrcmpiW(source,destination)) {
         if (quiet) return setup::install(source,destination,programs,true);
         if (!benchmark && !*args) {
+            // Repeated double-clicks on a download share one install prompt.
+            HANDLE once=CreateMutexW(nullptr,FALSE,L"Local\\PremeNativePrompt");
+            if (once && GetLastError()==ERROR_ALREADY_EXISTS) {
+                CloseHandle(once);
+                if (HWND other=FindWindowW(L"PremeNativeSettings",title)) {
+                    ShowWindow(other,SW_RESTORE);
+                    SetForegroundWindow(other);
+                }
+                return 0;
+            }
             int action=prompt(L"Install adds Preme to Start and opens it in the tray. Updates restore parked windows first.\n\nChoose Run once to skip installation.",true);
+            if (once) CloseHandle(once);
             if (action==1) return setup::install(source,destination,programs,false);
             if (action!=2) return 0;
         }
@@ -1928,6 +1954,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int) {
     if (!host) {diagnostic("create host",GetLastError());return 3;}
     CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
     preferences();
+    pointerTips=guard::get(L"PointerTips",1)!=0;
     DWORD speed=0,bytes=sizeof speed;
     RegGetValueW(HKEY_CURRENT_USER,settingsKey,L"SlideMs",RRF_RT_REG_DWORD,nullptr,&speed,&bytes);
     if (speed==240 || speed==480) slideMs=speed;

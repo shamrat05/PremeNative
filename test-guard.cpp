@@ -77,6 +77,10 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
             Sleep(10);
         }while(GetTickCount64()<end);
     };
+    // Keep the real pointer off the window so screenshots show no hover state.
+    POINT start{};
+    GetCursorPos(&start);
+    SetCursorPos(GetSystemMetrics(SM_XVIRTUALSCREEN)+2,GetSystemMetrics(SM_YVIRTUALSCREEN)+GetSystemMetrics(SM_CYVIRTUALSCREEN)/2);
     desk::show();
     const wchar_t* images[]={L"screens/windows.png",L"screens/screenguard.png",L"screens/general.png"};
     for(int i=0;i<3;++i) {
@@ -89,6 +93,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
     if(desk::page!=4 || !capture(desk::window,L"screens/taskbar.png"))return 71;
     SendDlgItemMessageW(desk::window,14,BM_CLICK,0,0);pump(140);
     if(desk::page!=5 || !capture(desk::window,L"screens/meter.png"))return 72;
+    SetCursorPos(start.x,start.y);
     desk::command(9);desk::command(11);
     if(task::scale!=110 || task::anchor!=13)return 73;
     desk::command(6);desk::command(10);
@@ -119,6 +124,45 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int) {
     if(feedback || guard::enabled || guard::keysUntil)return 43;
     formatTray(hover);
     if(!wcsstr(hover,L"Off"))return 44;
+    // With status labels off, toggling ScreenGuard shows nothing beside the
+    // pointer and never reserves the arrow keys for an invisible prompt.
+    pointerTips=false;
+    guard::toggleShield();
+    if(!guard::enabled || feedback || guard::keysUntil)return 119;
+    guard::toggleShield();
+    if(guard::enabled || feedback)return 120;
+    pointerTips=true;
+    // Moving between two buttons repaints the one that lost the highlight,
+    // even when its WM_MOUSELEAVE arrives after the next WM_MOUSEMOVE.
+    {
+        HWND first=GetDlgItem(desk::window,100),second=GetDlgItem(desk::window,104);
+        UpdateWindow(desk::window);
+        SendMessageW(first,WM_MOUSEMOVE,0,MAKELPARAM(4,4));
+        if(desk::hover!=first)return 121;
+        UpdateWindow(first);
+        SendMessageW(second,WM_MOUSEMOVE,0,MAKELPARAM(4,4));
+        RECT stale{};
+        if(desk::hover!=second || !GetUpdateRect(first,&stale,FALSE))return 122;
+        SendMessageW(second,WM_MOUSELEAVE,0,0);
+        if(desk::hover)return 123;
+        // Clicking never leaves a focus ring; keyboard cues start hidden.
+        if(!(SendMessageW(desk::window,WM_QUERYUISTATE,0,0)&UISF_HIDEFOCUS))return 124;
+    }
+    // About shows the version and links; the update button never downloads.
+    {
+        POINT here{};
+        GetCursorPos(&here);
+        SetCursorPos(GetSystemMetrics(SM_XVIRTUALSCREEN)+2,GetSystemMetrics(SM_YVIRTUALSCREEN)+GetSystemMetrics(SM_CYVIRTUALSCREEN)/2);
+        SendDlgItemMessageW(desk::window,18,BM_CLICK,0,0);
+        pump(200);
+        if(desk::page!=8 || !GetDlgItem(desk::window,100) || !*desk::appVersion() ||
+           !capture(desk::window,L"screens/about.png"))return 125;
+        SendDlgItemMessageW(desk::window,100,BM_CLICK,0,0);
+        SetCursorPos(here.x,here.y);
+        desk::command(-89);
+        pump(60);
+        if(desk::page!=1)return 126;
+    }
     SendDlgItemMessageW(desk::window,100,BM_CLICK,0,0);
     SendDlgItemMessageW(desk::window,15,BM_CLICK,0,0);
     if(desk::page!=3 || guard::keepAwake)return 24;
