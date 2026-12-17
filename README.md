@@ -1,8 +1,10 @@
 <div align="center">
 
+<img src="screens/icon.svg" width="64" height="64" alt="">
+
 # Preme Native by CallCraft Studio
 
-[![Preme Native window controls for Windows 11 by CallCraft Studio](screens/share.png)](https://callcraftstudio.com/preme-native/)
+[![Preme Native on Windows 11 with a pin confirmation and window gestures](screens/share.png)](https://callcraftstudio.com/preme-native/)
 
 **Preme Native by CallCraft Studio is a free Windows 11 window manager. Park a chat in a corner, keep a PDF on top or scroll between windows on the taskbar. ScreenGuard fades your screen to black when you step away. Pace brings it back automatically after a timed break.**
 

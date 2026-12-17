@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="256" height="256">
+<title>Preme Native</title>
+<rect width="64" height="64" rx="16" fill="#1a2ffb"/>
+<path fill="none" stroke="#f0f1fa" stroke-width="8" d="M16 28V16H28 M36 16H48V28 M48 36V48H36 M28 48H16V36"/>
+</svg>
